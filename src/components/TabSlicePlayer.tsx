@@ -330,6 +330,15 @@ function applyStaveProfile(settings: alphaTab.Settings, profile: StaveModeParam)
       : alphaTab.TabRhythmMode.Automatic;
 }
 
+/**
+ * On an iPhone 100 % renders the staves too wide for the narrow screen, so
+ * start one step smaller. Every other device keeps the usual 100 %.
+ */
+function getDefaultZoom(): number {
+  if (typeof navigator === 'undefined') return 1.0;
+  return /iPhone|iPod/.test(navigator.userAgent) ? 0.8 : 1.0;
+}
+
 export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   isEmbedMode,
   activeSlice = null,
@@ -427,7 +436,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const [showHeader, setShowHeader] = useState<boolean>(initialShowHeader);
   const [layoutMode, setLayoutMode] = useState<'page' | 'horizontal'>(initialLayout);
   const [staveProfile, setStaveProfile] = useState<StaveModeParam>(initialStaveProfile);
-  const [zoom, setZoom] = useState<number>(1.0);
+  const [zoom, setZoom] = useState<number>(() => getDefaultZoom());
   const [scrollMode, setScrollMode] = useState<'continuous' | 'offscreen' | 'off'>('continuous');
   const [darkSheet, setDarkSheet] = useState<boolean>(initialDark);
   const [showFretboard, setShowFretboard] = useState<boolean>(initialFretboard);
@@ -705,7 +714,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         ? alphaTab.LayoutMode.Horizontal
         : alphaTab.LayoutMode.Page;
     applyStaveProfile(settings, initialStaveProfile);
-    settings.display.scale = 1.0;
+    settings.display.scale = getDefaultZoom();
     applySheetColors(settings, initialDark);
     hideScoreMetadata(settings);
 
@@ -2176,7 +2185,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         {/* Popover: Tracks, Mixer, Dedicated Audio-Spur & Metronome Channel */}
         {activePopover === 'tracks' && score && (
           <div
-            className="absolute bottom-full right-3 mb-2 w-[370px] max-w-[calc(100vw-24px)] bg-[#1A1D23] border border-white/12 rounded-xl shadow-2xl overflow-hidden z-30"
+            className="absolute bottom-full right-3 mb-2 w-[370px] max-w-[calc(100vw-24px)] max-h-[min(72vh,34rem)] flex flex-col bg-[#1A1D23] border border-white/12 rounded-xl shadow-2xl overflow-hidden z-30"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
@@ -2203,7 +2212,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               </div>
             </div>
 
-            <div className="max-h-96 overflow-y-auto divide-y divide-white/8 score-scroll">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-white/8 score-scroll">
               {/* Dedicated Audio-Spur / Backing-Track Row */}
               <div className="px-4 py-3 bg-white/[0.025] space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -2519,7 +2528,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         {/* Popover: Direct BPM Input, Tempo, Count-In Mode & Tempo-Trainer */}
         {activePopover === 'speed' && (
           <div
-            className="absolute bottom-full left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 mb-2 w-[330px] max-w-[calc(100vw-24px)] bg-[#1A1D23] border border-white/12 rounded-xl shadow-2xl p-4 space-y-4 z-30"
+            className="absolute bottom-full left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-24 mb-2 w-[330px] max-w-[calc(100vw-24px)] max-h-[min(76vh,34rem)] overflow-y-auto overscroll-contain score-scroll bg-[#1A1D23] border border-white/12 rounded-xl shadow-2xl p-4 space-y-4 z-30"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2">
