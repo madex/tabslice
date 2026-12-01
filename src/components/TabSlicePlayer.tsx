@@ -1,18 +1,24 @@
 import * as alphaTab from '@coderline/alphatab';
 import {
   AudioLines,
+  Check,
   ChevronDown,
   CloudUpload,
+  Code2,
   Columns2,
+  Copy,
+  Download,
   FileAudio,
   FolderOpen,
   Gauge,
   Guitar,
   Layers,
+  Link2,
   Maximize2,
   Minimize2,
   Minus,
   Moon,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -38,6 +44,8 @@ import {
   SliceRecord,
   SoundFontPresetId,
   StaveModeParam,
+  buildSliceIframeCode,
+  buildSliceShareUrl,
 } from '../types/slice';
 import {ActiveFretNote, FretboardVisualizer} from './FretboardVisualizer';
 import {MetronomeIcon} from './MetronomeIcon';
@@ -99,7 +107,7 @@ interface AudioTrackState {
   offsetMs: number;
 }
 
-type PopoverType = 'tracks' | 'speed' | 'view' | null;
+type PopoverType = 'tracks' | 'speed' | 'view' | 'menu' | null;
 
 const ACCEPTED_EXTENSIONS = '.gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8,.xml,.musicxml,.mxl,.cap,.tex';
 const SPEED_PRESETS = [0.5, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
@@ -238,12 +246,64 @@ function applySheetColors(settings: alphaTab.Settings, darkSheet: boolean) {
   }
 }
 
-function applyScoreHeaderVisibility(settings: alphaTab.Settings, visible: boolean) {
-  settings.notation.elements.set(alphaTab.NotationElement.ScoreTitle, visible);
-  settings.notation.elements.set(alphaTab.NotationElement.ScoreSubTitle, visible);
-  settings.notation.elements.set(alphaTab.NotationElement.ScoreArtist, visible);
-  settings.notation.elements.set(alphaTab.NotationElement.ScoreAlbum, visible);
+/**
+ * The rendered sheet never shows song metadata. The title belongs to the
+ * player's top bar and is only rendered there while the header is enabled.
+ */
+function hideScoreMetadata(settings: alphaTab.Settings) {
+  const hidden = [
+    alphaTab.NotationElement.ScoreTitle,
+    alphaTab.NotationElement.ScoreSubTitle,
+    alphaTab.NotationElement.ScoreArtist,
+    alphaTab.NotationElement.ScoreAlbum,
+    alphaTab.NotationElement.ScoreWords,
+    alphaTab.NotationElement.ScoreMusic,
+    alphaTab.NotationElement.ScoreWordsAndMusic,
+    alphaTab.NotationElement.ScoreCopyright,
+  ];
+  hidden.forEach((element) => settings.notation.elements.set(element, false));
 }
+
+interface DockMenuRowProps {
+  icon: React.ReactNode;
+  label: string;
+  hint?: string;
+  active?: boolean;
+  trailing?: React.ReactNode;
+  onClick: () => void;
+}
+
+const DockMenuRow: React.FC<DockMenuRowProps> = ({
+  icon,
+  label,
+  hint,
+  active = false,
+  trailing,
+  onClick,
+}) => (
+  <button
+    type="button"
+    role="menuitem"
+    onClick={onClick}
+    className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-zinc-200 hover:bg-white/8 transition-colors"
+  >
+    <span
+      className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+        active ? 'bg-blue-600/30 text-blue-300' : 'bg-white/8 text-zinc-400'
+      }`}
+    >
+      {icon}
+    </span>
+    <span className="min-w-0 flex-1">
+      <span className="block text-[13px] leading-tight truncate">{label}</span>
+      {hint && (
+        <span className="block text-[10px] leading-tight text-zinc-500 truncate">{hint}</span>
+      )}
+    </span>
+    {trailing}
+    {active && !trailing && <Check className="w-3.5 h-3.5 text-blue-400 shrink-0" />}
+  </button>
+);
 
 function mapStaveProfile(profile: StaveModeParam): alphaTab.StaveProfile {
   switch (profile) {
@@ -256,6 +316,18 @@ function mapStaveProfile(profile: StaveModeParam): alphaTab.StaveProfile {
     default:
       return alphaTab.StaveProfile.Default;
   }
+}
+
+/**
+ * Tab-only staves lose all note-length information unless rhythm notation is
+ * enabled explicitly. With the score visible alphaTab can decide on its own.
+ */
+function applyStaveProfile(settings: alphaTab.Settings, profile: StaveModeParam) {
+  settings.display.staveProfile = mapStaveProfile(profile);
+  settings.notation.rhythmMode =
+    profile === 'tab'
+      ? alphaTab.TabRhythmMode.ShowWithBars
+      : alphaTab.TabRhythmMode.Automatic;
 }
 
 export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
@@ -361,6 +433,15 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const [showFretboard, setShowFretboard] = useState<boolean>(initialFretboard);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [activePopover, setActivePopover] = useState<PopoverType>(null);
+
+  // Share menu / embed dialog
+  const [shareDialogOpen, setShareDialogOpen] = useState<boolean>(false);
+  const [copiedHint, setCopiedHint] = useState<string | null>(null);
+  const copiedHintTimerRef = useRef<number | null>(null);
+
+  // Downloadable source file of the loaded score (server slice, ?file= or local drop)
+  const [remoteFileName, setRemoteFileName] = useState<string | null>(null);
+  const [remoteFileUrl, setRemoteFileUrl] = useState<string | null>(null);
 
   // Drag & drop Guitar Pro local draft
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
@@ -516,6 +597,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       setErrorBanner(null);
       setIsLoadingScore(true);
       setLocalDraftFile(file);
+      setRemoteFileUrl(null);
+      setRemoteFileName(null);
 
       const ext = file.name.split('.').pop()?.toLowerCase();
       if (ext === 'tex') {
@@ -566,6 +649,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       setErrorBanner(null);
       setIsLoadingScore(true);
       setLocalDraftFile(null);
+      setRemoteFileUrl(null);
+      setRemoteFileName(null);
       try {
         const response = await fetch(url);
         if (!response.ok) {
@@ -573,7 +658,12 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         }
         const buffer = await response.arrayBuffer();
         const headerExt = response.headers.get('X-Slice-Ext')?.toLowerCase();
-        const fileName = decodeURIComponent(url.split('/').pop()?.split('?')[0] || 'Partitur.gp');
+        const rawName = decodeURIComponent(url.split('/').pop()?.split('?')[0] || '');
+        const fileName =
+          labelOverride?.split(' · ')[0]?.trim() ||
+          (rawName && rawName !== 'file' ? rawName : 'Partitur.gp');
+        setRemoteFileUrl(url);
+        setRemoteFileName(fileName);
         const isTex =
           extHint === 'tex' || headerExt === 'tex' || fileName.toLowerCase().endsWith('.tex');
 
@@ -614,10 +704,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       initialLayout === 'horizontal'
         ? alphaTab.LayoutMode.Horizontal
         : alphaTab.LayoutMode.Page;
-    settings.display.staveProfile = mapStaveProfile(initialStaveProfile);
+    applyStaveProfile(settings, initialStaveProfile);
     settings.display.scale = 1.0;
     applySheetColors(settings, initialDark);
-    applyScoreHeaderVisibility(settings, initialShowHeader);
+    hideScoreMetadata(settings);
 
     // Use Synthesizer mode so MIDI tracks remain individually mixable alongside our synchronized Audio-Spur!
     settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
@@ -858,6 +948,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     } else {
       const initialDemo = DEMO_SCORES.find((d) => d.id === demoId) ?? DEMO_SCORES[0];
       setSourceLabel(`Demo · ${initialDemo.label}`);
+      setRemoteFileUrl(null);
+      setRemoteFileName(null);
+      setLocalDraftFile(null);
       api.tex(initialDemo.tex);
     }
 
@@ -988,7 +1081,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           }
         }
       } else if (e.key === 'Escape') {
-        if (activePopover) {
+        if (shareDialogOpen) {
+          setShareDialogOpen(false);
+        } else if (activePopover) {
           setActivePopover(null);
         } else if (playbackRange) {
           api.playbackRange = null;
@@ -1022,6 +1117,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     isPlaying,
     metronomeVolume,
     activePopover,
+    shareDialogOpen,
     playbackRange,
     effectiveBpm,
     handleBpmChange,
@@ -1408,9 +1504,28 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     setStaveProfile(profile);
     const api = apiRef.current;
     if (!api) return;
-    api.settings.display.staveProfile = mapStaveProfile(profile);
+    applyStaveProfile(api.settings, profile);
     api.updateSettings();
     api.render();
+  };
+
+  const staveProfileLabel =
+    staveProfile === 'tab'
+      ? 'Nur Tab'
+      : staveProfile === 'score'
+        ? 'Nur Noten'
+        : staveProfile === 'scoretab'
+          ? 'Noten + Tab'
+          : 'Automatisch';
+
+  const handleCycleStaveProfile = () => {
+    const cycle: StaveModeParam[] = ['scoretab', 'tab', 'score'];
+    if (staveProfile === 'default') {
+      handleStaveProfileChange('scoretab');
+      return;
+    }
+    const index = cycle.indexOf(staveProfile);
+    handleStaveProfileChange(cycle[(index + 1) % cycle.length]);
   };
 
   const handleZoomChange = (newZoom: number) => {
@@ -1447,13 +1562,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   };
 
   const handleToggleHeader = () => {
-    const next = !showHeader;
-    setShowHeader(next);
-    const api = apiRef.current;
-    if (!api) return;
-    applyScoreHeaderVisibility(api.settings, next);
-    api.updateSettings();
-    api.render();
+    // The sheet never renders the title; the checkbox only controls the
+    // player's top bar.
+    setShowHeader((prev) => !prev);
   };
 
   const handleToggleFullscreen = async () => {
@@ -1469,6 +1580,194 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       // Restricted by iframe permissions
     }
   };
+
+  const embedOptions = useMemo(
+    () => ({
+      width: '100%',
+      height: '500',
+      layout: layoutMode,
+      stave: staveProfile,
+      showHeader,
+      metronome: metronomeOn,
+      countIn: countInMode,
+      loop: isLooping,
+      fretboard: showFretboard,
+      speed: Math.round(speed * 100),
+      soundFont: activeSoundFont === 'custom' ? undefined : activeSoundFont,
+      dark: darkSheet,
+    }),
+    [
+      layoutMode,
+      staveProfile,
+      showHeader,
+      metronomeOn,
+      countInMode,
+      isLooping,
+      showFretboard,
+      speed,
+      activeSoundFont,
+      darkSheet,
+    ],
+  );
+
+  // Ready-to-paste iframe for the currently visible player state.
+  const iframeSnippet = useMemo(() => {
+    if (activeSlice) {
+      return buildSliceIframeCode(activeSlice.id, embedOptions);
+    }
+
+    const url = new URL(`${window.location.origin}/`);
+    url.searchParams.set('embed', '1');
+    if (initialFileUrl) {
+      url.searchParams.set('file', initialFileUrl);
+    } else {
+      url.searchParams.set('demo', demoId);
+    }
+    if (!showHeader) url.searchParams.set('header', '0');
+    if (layoutMode === 'horizontal') url.searchParams.set('layout', 'horizontal');
+    if (staveProfile !== 'default') url.searchParams.set('stave', staveProfile);
+    if (metronomeOn) url.searchParams.set('metronome', '1');
+    if (countInMode !== 'first') url.searchParams.set('countin', countInMode);
+    if (isLooping) url.searchParams.set('loop', '1');
+    if (showFretboard) url.searchParams.set('fretboard', '1');
+    if (embedOptions.speed !== 100) url.searchParams.set('speed', String(embedOptions.speed));
+    if (activeSoundFont !== 'custom' && activeSoundFont !== 'generaluser') {
+      url.searchParams.set('sf', activeSoundFont);
+    }
+    if (darkSheet) url.searchParams.set('dark', '1');
+
+    return `<iframe src="${url.toString()}" width="100%" height="500" frameborder="0" allow="autoplay; fullscreen" allowfullscreen=""></iframe>`;
+  }, [
+    activeSlice,
+    demoId,
+    initialFileUrl,
+    embedOptions,
+    showHeader,
+    layoutMode,
+    staveProfile,
+    metronomeOn,
+    countInMode,
+    isLooping,
+    showFretboard,
+    activeSoundFont,
+    darkSheet,
+  ]);
+
+  const shareUrl = useMemo(() => {
+    if (activeSlice) return buildSliceShareUrl(activeSlice.id);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('embed');
+      return url.toString();
+    } catch {
+      return window.location.href;
+    }
+  }, [activeSlice]);
+
+  // GP/MusicXML source file when one exists (server slice, remote URL or local drop)
+  const gpDownload = useMemo(() => {
+    if (localDraftFile) {
+      return { fileName: localDraftFile.name, url: null as string | null, file: localDraftFile };
+    }
+    if (remoteFileUrl) {
+      return {
+        fileName: remoteFileName || 'Partitur.gp',
+        url: remoteFileUrl,
+        file: null as File | null,
+      };
+    }
+    if (activeSlice) {
+      return {
+        fileName: activeSlice.fileName,
+        url: `/api/slices/${encodeURIComponent(activeSlice.id)}/file`,
+        file: null as File | null,
+      };
+    }
+    return null;
+  }, [localDraftFile, remoteFileUrl, remoteFileName, activeSlice]);
+
+  const displayTitle =
+    score?.title ||
+    activeSlice?.title ||
+    (isLoadingScore ? 'Partitur wird geladen…' : sourceLabel.split(' · ')[0] || 'Partitur');
+  const displayArtist = score?.artist || activeSlice?.artist || '';
+
+  const flashCopied = (label: string) => {
+    setCopiedHint(label);
+    if (copiedHintTimerRef.current !== null) {
+      window.clearTimeout(copiedHintTimerRef.current);
+    }
+    copiedHintTimerRef.current = window.setTimeout(() => {
+      setCopiedHint(null);
+      copiedHintTimerRef.current = null;
+    }, 2000);
+  };
+
+  const copyToClipboard = async (text: string, label: string) => {
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        flashCopied(label);
+        return;
+      }
+    } catch {
+      // Fall through to the legacy textarea copy
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      document.execCommand('copy');
+      flashCopied(label);
+    } catch {
+      // Nothing else to try
+    }
+    document.body.removeChild(textarea);
+  };
+
+  const handleCopyLink = () => {
+    void copyToClipboard(shareUrl, 'Link kopiert');
+    setActivePopover(null);
+  };
+
+  const handleCopyIframe = () => {
+    void copyToClipboard(iframeSnippet, 'Iframe-Code kopiert');
+  };
+
+  const handleDownloadGp = () => {
+    if (!gpDownload) return;
+    let href = gpDownload.url;
+    let createdObjectUrl = false;
+    if (!href && gpDownload.file) {
+      href = URL.createObjectURL(gpDownload.file);
+      createdObjectUrl = true;
+    }
+    if (!href) return;
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.download = gpDownload.fileName || 'Partitur.gp';
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    if (createdObjectUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(href as string), 4000);
+    }
+    setActivePopover(null);
+  };
+
+  useEffect(
+    () => () => {
+      if (copiedHintTimerRef.current !== null) {
+        window.clearTimeout(copiedHintTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const handleSeekBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const api = apiRef.current;
@@ -1593,9 +1892,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             {showHeader ? (
               <>
                 <span className="text-sm font-semibold truncate">
-                  {score?.title || 'Partitur wird geladen…'}
+                  {displayTitle}
                 </span>
-                {score?.artist && (
+                {displayArtist && (
                   <>
                     <span aria-hidden="true" className="text-zinc-400 hidden sm:inline">
                       ·
@@ -1605,7 +1904,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                         darkSheet ? 'text-zinc-400' : 'text-zinc-500'
                       }`}
                     >
-                      {score.artist}
+                      {displayArtist}
                     </span>
                   </>
                 )}
@@ -1653,43 +1952,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               </button>
             )}
 
-            {/* Quick Notation Stave Switch (Noten+Tab / Tab / Noten) */}
-            <div
-              className={`hidden md:flex items-center p-0.5 rounded-md border text-[11px] font-medium ${
-                darkSheet
-                  ? 'bg-black/25 border-white/10'
-                  : 'bg-zinc-100 border-zinc-200/80'
-              }`}
-            >
-              {(
-                [
-                  ['scoretab', 'Noten+Tab'],
-                  ['tab', 'Nur Tab'],
-                  ['score', 'Nur Noten'],
-                ] as const
-              ).map(([key, label]) => {
-                const isActive =
-                  staveProfile === key || (staveProfile === 'default' && key === 'scoretab');
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => handleStaveProfileChange(key)}
-                    className={`px-2 py-0.5 rounded transition-colors whitespace-nowrap ${
-                      isActive
-                        ? darkSheet
-                          ? 'bg-blue-600 text-white'
-                          : 'bg-white text-zinc-900 shadow-xs'
-                        : darkSheet
-                          ? 'text-zinc-400 hover:text-zinc-200'
-                          : 'text-zinc-600 hover:text-zinc-900'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Quick Notation Stave Switch lives in the context menu (see below) */}
 
             {/* Quick Layout Switch (Page vs Horizontal) */}
             <button
@@ -2618,8 +2881,13 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
             <div className="border-t border-white/10 pt-3 space-y-3">
               {/* Show/Hide Song Title Header */}
-              <label className="flex items-center justify-between text-xs text-zinc-200 cursor-pointer select-none">
-                <span>Songtitel &amp; Kopfzeile anzeigen</span>
+              <label className="flex items-center justify-between gap-3 text-xs text-zinc-200 cursor-pointer select-none">
+                <span>
+                  Songtitel in Kopfzeile anzeigen
+                  <span className="block text-[10px] text-zinc-500">
+                    Im Notenblatt wird nie ein Titel gedruckt
+                  </span>
+                </span>
                 <input
                   type="checkbox"
                   checked={showHeader}
@@ -2759,6 +3027,125 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           </div>
         )}
 
+        {/* Popover: Soundslice-style context menu (compact controls + sharing) */}
+        {activePopover === 'menu' && (
+          <div
+            role="menu"
+            className="absolute bottom-full right-2 sm:right-3 mb-2 w-[304px] max-w-[calc(100vw-16px)] bg-[#1A1D23] border border-white/12 rounded-xl shadow-2xl z-30 overflow-hidden flex flex-col max-h-[min(76vh,560px)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-3 py-2.5 border-b border-white/10 shrink-0">
+              <span className="text-xs font-semibold text-zinc-100">Optionen</span>
+              <button
+                type="button"
+                onClick={() => setActivePopover(null)}
+                className="p-1 text-zinc-400 hover:text-white rounded"
+                aria-label="Menü schließen"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="py-1.5 overflow-y-auto score-scroll">
+              {score && (
+                <DockMenuRow
+                  icon={<Layers className="w-3.5 h-3.5" />}
+                  label="Spuren & Mixer"
+                  hint={
+                    selectedTrackIndexes.length > 1
+                      ? `${selectedTrackIndexes.length} / ${score.tracks.length} Spuren`
+                      : primaryTrack?.name || `Spur 1 von ${score.tracks.length}`
+                  }
+                  onClick={() => setActivePopover('tracks')}
+                />
+              )}
+              <DockMenuRow
+                icon={<Gauge className="w-3.5 h-3.5" />}
+                label={`Tempo · ${effectiveBpm} BPM`}
+                hint={`${Math.round(speed * 100)} %${trainer.enabled ? ' · Trainer läuft' : ''}`}
+                onClick={() => setActivePopover('speed')}
+              />
+              <DockMenuRow
+                icon={<Rows3 className="w-3.5 h-3.5" />}
+                label="Notensystem"
+                hint="Klicken zum Wechseln"
+                trailing={
+                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                    {staveProfileLabel}
+                  </span>
+                }
+                onClick={handleCycleStaveProfile}
+              />
+              <DockMenuRow
+                icon={
+                  <MetronomeIcon
+                    className="w-3.5 h-3.5"
+                    tickRight={metronomeOn && isPlaying ? metronomeTickRight : true}
+                  />
+                }
+                label="Metronom"
+                active={metronomeOn}
+                onClick={handleToggleMetronome}
+              />
+              <DockMenuRow
+                icon={<span className="text-[8px] font-mono leading-none">1-2-3-4</span>}
+                label="Einzähler"
+                hint={countInLabel}
+                onClick={handleCycleCountIn}
+              />
+              <DockMenuRow
+                icon={<Guitar className="w-3.5 h-3.5" />}
+                label="Griffbrett"
+                active={showFretboard}
+                onClick={() => setShowFretboard((prev) => !prev)}
+              />
+              <DockMenuRow
+                icon={<span className="text-[11px] font-semibold leading-none">Aa</span>}
+                label="Songtitel oben"
+                hint={showHeader ? 'Wird nur in der Kopfzeile angezeigt' : 'Kopfzeile ohne Titel'}
+                active={showHeader}
+                onClick={handleToggleHeader}
+              />
+            </div>
+
+            <div className="border-t border-white/10 py-1.5 shrink-0">
+              <div className="px-3 pt-1 pb-1 text-[10px] uppercase tracking-wider text-zinc-500">
+                Teilen
+              </div>
+              <DockMenuRow
+                icon={<Code2 className="w-3.5 h-3.5" />}
+                label="Iframe-Code"
+                hint="Zum Einbetten kopieren"
+                trailing={<span className="text-[10px] font-mono text-zinc-500">HTML</span>}
+                onClick={() => {
+                  setActivePopover(null);
+                  setShareDialogOpen(true);
+                }}
+              />
+              <DockMenuRow
+                icon={<Link2 className="w-3.5 h-3.5" />}
+                label="Link kopieren"
+                hint={copiedHint === 'Link kopiert' ? 'In die Zwischenablage kopiert' : shareUrl}
+                trailing={
+                  copiedHint === 'Link kopiert' ? (
+                    <Check className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  ) : undefined
+                }
+                onClick={handleCopyLink}
+              />
+              {gpDownload && (
+                <DockMenuRow
+                  icon={<Download className="w-3.5 h-3.5" />}
+                  label="GP herunterladen"
+                  hint={gpDownload.fileName}
+                  trailing={<span className="text-[10px] font-mono text-zinc-500">GP</span>}
+                  onClick={handleDownloadGp}
+                />
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Full-Width Interactive Progress Scrubber */}
         <div
           onClick={handleSeekBarClick}
@@ -2864,7 +3251,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={() => setActivePopover((prev) => (prev === 'speed' ? null : 'speed'))}
-              className={`h-9 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
+              className={`h-9 px-2.5 rounded-lg hidden sm:inline-flex items-center gap-1.5 text-xs font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
                 activePopover === 'speed' || trainer.enabled || Math.abs(speed - 1) > 0.01
                   ? 'bg-blue-600/25 text-blue-300 hover:bg-blue-600/35'
                   : 'text-zinc-200 hover:bg-white/10'
@@ -2885,7 +3272,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleToggleMetronome}
-              className={`h-9 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`h-9 px-2.5 rounded-lg hidden sm:inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 metronomeOn
                   ? 'bg-blue-600/25 text-blue-300 hover:bg-blue-600/35'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -2946,7 +3333,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={() => setShowFretboard((prev) => !prev)}
-              className={`h-9 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`h-9 px-2.5 rounded-lg hidden sm:inline-flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 showFretboard
                   ? 'bg-blue-600 text-white'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -2960,7 +3347,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={() => setActivePopover((prev) => (prev === 'tracks' ? null : 'tracks'))}
-              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-9 h-9 rounded-lg hidden sm:flex items-center justify-center transition-colors shrink-0 ${
                 activePopover === 'tracks' || audioTrack.url
                   ? 'bg-white/15 text-white'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -2998,9 +3385,102 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 <Maximize2 className="w-4 h-4" />
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActivePopover((prev) => (prev === 'menu' ? null : 'menu'))}
+              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+                activePopover === 'menu'
+                  ? 'bg-white/15 text-white'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
+              }`}
+              title="Weitere Optionen, Einbetten & Teilen"
+              aria-label="Weitere Optionen, Einbetten und Teilen"
+              aria-haspopup="menu"
+              aria-expanded={activePopover === 'menu'}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </div>
+
+      {/* Iframe embed dialog — opened from the context menu */}
+      {shareDialogOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-4"
+          onClick={() => setShareDialogOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tabslice-iframe-title"
+            className="w-full max-w-lg bg-[#1A1D23] border border-white/12 rounded-xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-white/10">
+              <div className="min-w-0">
+                <h2 id="tabslice-iframe-title" className="text-sm font-semibold text-zinc-100">
+                  Player einbetten
+                </h2>
+                <p className="text-[11px] text-zinc-500">
+                  Iframe-Code für Beitrag, Forum oder Website.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareDialogOpen(false)}
+                className="p-1 text-zinc-400 hover:text-white rounded shrink-0"
+                aria-label="Dialog schließen"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <textarea
+                readOnly
+                value={iframeSnippet}
+                rows={5}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-full resize-none rounded-lg bg-black/40 border border-white/10 text-zinc-200 font-mono text-[11px] leading-relaxed p-3 focus:outline-none focus:border-blue-500/60"
+                aria-label="Iframe-Code"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] text-zinc-500">
+                  Responsiv · 100 % Breite · 500 px hoch
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyIframe}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                      copiedHint === 'Iframe-Code kopiert'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-blue-600 hover:bg-blue-500 text-white'
+                    }`}
+                  >
+                    {copiedHint === 'Iframe-Code kopiert' ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedHint === 'Iframe-Code kopiert' ? 'Kopiert' : 'Code kopieren'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShareDialogOpen(false)}
+                    className="px-3 py-1.5 text-xs font-medium text-zinc-300 bg-white/8 hover:bg-white/15 rounded-lg transition-colors"
+                  >
+                    Schließen
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };
