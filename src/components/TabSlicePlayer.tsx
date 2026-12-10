@@ -1977,7 +1977,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         />
       )}
 
-      <div className={`relative text-zinc-100 border-t border-white/10 shrink-0 select-none pb-[env(safe-area-inset-bottom)] [color-scheme:dark] ${
+      <div className={`@container/transport relative text-zinc-100 border-t border-white/10 shrink-0 select-none pb-[env(safe-area-inset-bottom)] [color-scheme:dark] ${
         darkSheet ? 'bg-[#032029]' : 'bg-[#06475b]'
       }`}>
         {activePopover === 'mixer' && score && (
@@ -2995,7 +2995,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         </div>
 
         {/* Main Transport Controls Row */}
-        <div className="grid items-center gap-x-3 gap-y-1 px-2 py-1.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:px-3">
+        <div className="grid items-center gap-x-3 gap-y-1 px-2 py-1.5 @min-[34rem]/transport:grid-cols-[auto_minmax(0,1fr)] sm:px-3">
           <div className="flex flex-wrap items-center gap-0.5 sm:flex-nowrap sm:gap-1 min-w-0">
             <button
               type="button"
@@ -3137,7 +3137,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 aria-controls={activePopover === 'mixer' || activePopover === 'sound' ? 'tabslice-mixer' : undefined}
               >
                 <SlidersHorizontal className="w-4 h-4 shrink-0 text-blue-300" />
-                <span className="hidden min-w-0 items-center gap-1.5 @min-[20rem]/player-tools:flex">
+                <span className="hidden min-w-0 items-center gap-1.5 @min-[40rem]/transport:@min-[20rem]/player-tools:flex">
                   <span className="whitespace-nowrap text-blue-200">
                     Spuren &amp; Mixer{visibleTrackLabel && ':'}
                   </span>
