@@ -34,6 +34,7 @@ import {DEMO_SCORES} from '../data/demoScores';
 import {AudioSyncPoint, extractAudioSyncPoints, synthTimeToAudioTime} from '../lib/audioSync';
 import {disableIosPlaybackAudio, enableIosPlaybackAudio, isIosLike} from '../lib/iosAudio';
 import {MidiReloadCoordinator} from '../lib/midiReload';
+import {readPlayerPreferences, rememberPlayerPreferences, type ScrollMode} from '../lib/playerPreferences';
 import {
   CountInModeParam,
   DEFAULT_EMBED_HEIGHT,
@@ -64,6 +65,7 @@ export interface TabSlicePlayerProps {
   /** Initial iframe / player options */
   initialShowHeader?: boolean;
   initialLayout?: 'page' | 'horizontal';
+  defaultLayout?: 'page' | 'horizontal';
   initialStaveProfile?: StaveModeParam;
   initialTracks?: number[];
   initialFretboard?: boolean;
@@ -111,6 +113,11 @@ const ACCEPTED_EXTENSIONS = '.gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8,.xml,.musicxml,.m
 const SPEED_PRESETS = [0.5, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 const SOUNDFONT_STORAGE_KEY = 'tabslice:soundfont:v2';
 const DEFAULT_ZOOM = 0.9;
+const SCROLL_MODES: Record<ScrollMode, alphaTab.ScrollMode> = {
+  continuous: alphaTab.ScrollMode.Continuous,
+  offscreen: alphaTab.ScrollMode.OffScreen,
+  off: alphaTab.ScrollMode.Off,
+};
 
 const SOUNDFONT_OPTIONS: Array<{
   id: SoundFontPresetId;
@@ -272,12 +279,13 @@ const DockMenuRow: React.FC<DockMenuRowProps> = ({
   icon,
   label,
   hint,
-  active = false,
+  active,
   trailing,
   onClick,
 }) => (
   <button
     type="button"
+    aria-pressed={active}
     onClick={onClick}
     className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-zinc-200 hover:bg-white/8 transition-colors"
   >
@@ -331,8 +339,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   demoId,
   onPublishLocalFile,
   initialShowHeader = true,
-  initialLayout = 'page',
-  initialStaveProfile = 'default',
+  initialLayout,
+  defaultLayout = 'page',
+  initialStaveProfile,
   initialTracks = [],
   initialFretboard = false,
   initialMetronome = false,
@@ -347,8 +356,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
-  const mixerPanelRef = useRef<HTMLElement>(null);
+  const dockPanelRef = useRef<HTMLElement>(null);
   const mixerButtonRef = useRef<HTMLButtonElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const soundFontInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
@@ -380,7 +390,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const audioSyncPointsRef = useRef<AudioSyncPoint[]>([]);
 
   // SoundFont & playback state
-  const [initialSoundFontId] = useState(() => getInitialSoundFont(initialSoundFont, isEmbedMode));
+  const [preferences] = useState(readPlayerPreferences);
+  const [initialSoundFontId] = useState(() =>
+    getInitialSoundFont(initialSoundFont ?? preferences.soundFont, isEmbedMode),
+  );
   const [activeSoundFont, setActiveSoundFont] = useState<SoundFontId>(initialSoundFontId);
   const [customSoundFontName, setCustomSoundFontName] = useState<string | null>(null);
   const [soundFontProgress, setSoundFontProgress] = useState<number>(0);
@@ -419,11 +432,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
   // Display / View settings
   const [showHeader, setShowHeader] = useState<boolean>(initialShowHeader);
-  const [layoutMode, setLayoutMode] = useState<'page' | 'horizontal'>(initialLayout);
-  const [staveProfile, setStaveProfile] = useState<StaveModeParam>(initialStaveProfile);
-  const [zoom, setZoom] = useState(DEFAULT_ZOOM);
-  const [scrollMode, setScrollMode] = useState<'continuous' | 'offscreen' | 'off'>('continuous');
-  const [darkPreference, setDarkPreference] = useState(initialDark);
+  const [layoutMode, setLayoutMode] = useState(initialLayout ?? preferences.layout ?? defaultLayout);
+  const [staveProfile, setStaveProfile] = useState<StaveModeParam>(initialStaveProfile ?? preferences.stave ?? 'default');
+  const [zoom, setZoom] = useState(preferences.zoom ?? DEFAULT_ZOOM);
+  const [scrollMode, setScrollMode] = useState<ScrollMode>(preferences.scrollMode ?? 'continuous');
+  const [darkPreference, setDarkPreference] = useState(initialDark ?? preferences.dark);
   const [prefersDark, setPrefersDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
   const darkSheet = darkPreference ?? prefersDark;
   const [showFretboard, setShowFretboard] = useState<boolean>(initialFretboard);
@@ -431,7 +444,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const [activePopover, setActivePopover] = useState<PopoverType>(null);
 
   useEffect(() => {
-    if (activePopover === 'mixer' || activePopover === 'sound') mixerPanelRef.current?.focus();
+    if (activePopover) dockPanelRef.current?.focus();
   }, [activePopover]);
 
   // Share menu / embed dialog
@@ -694,11 +707,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     settings.core.engine = 'svg';
     settings.core.useWorkers = true;
     settings.display.layoutMode =
-      initialLayout === 'horizontal'
+      layoutMode === 'horizontal'
         ? alphaTab.LayoutMode.Horizontal
         : alphaTab.LayoutMode.Page;
-    applyStaveProfile(settings, initialStaveProfile);
-    settings.display.scale = DEFAULT_ZOOM;
+    applyStaveProfile(settings, staveProfile);
+    settings.display.scale = zoom;
     const engraving = settings.display.resources.engravingSettings;
     engraving.staffLineThickness = 1.5;
     engraving.thinBarlineThickness = 1.75;
@@ -713,7 +726,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     settings.player.enableUserInteraction = true;
     settings.player.soundFont = getSoundFontUrl(initialSoundFontId);
     settings.player.scrollElement = scrollEl;
-    settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
+    settings.player.scrollMode = SCROLL_MODES[scrollMode];
     settings.player.scrollOffsetY = -28;
 
     const api = new alphaTab.AlphaTabApi(mountEl, settings);
@@ -1096,6 +1109,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           setShareDialogOpen(false);
         } else if (activePopover) {
           setActivePopover(null);
+          if (activePopover === 'menu') moreButtonRef.current?.focus();
         } else if (playbackRange) {
           api.playbackRange = null;
           setPlaybackRange(null);
@@ -1242,11 +1256,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     setIsSwitchingSoundFont(true);
     setSoundFontProgress(0);
     setErrorBanner(null);
-    try {
-      if (!isEmbedMode) window.localStorage.setItem(SOUNDFONT_STORAGE_KEY, sfId);
-    } catch {
-      // Ignore
-    }
+    rememberPlayerPreferences({soundFont: sfId});
     api.loadSoundFont(getSoundFontUrl(sfId), false);
   };
 
@@ -1381,7 +1391,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
   const closeMixer = () => {
     setActivePopover(null);
-    mixerButtonRef.current?.focus();
+    const mixerButton = mixerButtonRef.current;
+    (mixerButton?.getClientRects().length ? mixerButton : moreButtonRef.current)?.focus();
   };
 
   const handleToggleTrackMute = (track: alphaTab.model.Track) => {
@@ -1492,6 +1503,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   // Display settings handlers
   const handleLayoutChange = (mode: 'page' | 'horizontal') => {
     setLayoutMode(mode);
+    rememberPlayerPreferences({layout: mode});
     const api = apiRef.current;
     if (!api) return;
     api.settings.display.layoutMode =
@@ -1502,6 +1514,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
   const handleStaveProfileChange = (profile: StaveModeParam) => {
     setStaveProfile(profile);
+    rememberPlayerPreferences({stave: profile});
     const api = apiRef.current;
     if (!api) return;
     applyStaveProfile(api.settings, profile);
@@ -1512,6 +1525,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const handleZoomChange = (newZoom: number) => {
     const clamped = Math.round(Math.max(0.6, Math.min(1.5, newZoom)) * 100) / 100;
     setZoom(clamped);
+    rememberPlayerPreferences({zoom: clamped});
     const api = apiRef.current;
     if (!api) return;
     api.settings.display.scale = clamped;
@@ -1519,16 +1533,12 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     api.render();
   };
 
-  const handleScrollModeChange = (mode: 'continuous' | 'offscreen' | 'off') => {
+  const handleScrollModeChange = (mode: ScrollMode) => {
     setScrollMode(mode);
+    rememberPlayerPreferences({scrollMode: mode});
     const api = apiRef.current;
     if (!api) return;
-    const map = {
-      continuous: alphaTab.ScrollMode.Continuous,
-      offscreen: alphaTab.ScrollMode.OffScreen,
-      off: alphaTab.ScrollMode.Off,
-    };
-    api.settings.player.scrollMode = map[mode];
+    api.settings.player.scrollMode = SCROLL_MODES[mode];
     api.updateSettings();
   };
 
@@ -1598,8 +1608,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       url.searchParams.set('demo', demoId);
     }
     if (!showTitle) url.searchParams.set('header', '0');
-    if (layoutMode === 'horizontal') url.searchParams.set('layout', 'horizontal');
-    if (staveProfile !== 'default') url.searchParams.set('stave', staveProfile);
+    url.searchParams.set('layout', layoutMode);
+    url.searchParams.set('stave', staveProfile);
     if (embedOptions.tracks.length) url.searchParams.set('track', embedOptions.tracks.join(','));
     if (metronomeOn) url.searchParams.set('metronome', '1');
     if (countInMode !== 'first') url.searchParams.set('countin', countInMode);
@@ -1982,7 +1992,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       }`}>
         {activePopover === 'mixer' && score && (
           <section
-            ref={mixerPanelRef}
+            ref={dockPanelRef}
             id="tabslice-mixer"
             aria-labelledby="tabslice-mixer-title"
             tabIndex={-1}
@@ -2637,7 +2647,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
         {activePopover === 'sound' && (
           <section
-            ref={mixerPanelRef}
+            ref={dockPanelRef}
             id="tabslice-mixer"
             aria-label="SoundFont"
             tabIndex={-1}
@@ -2722,7 +2732,12 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         )}
 
         {activePopover === 'view' && (
-          <div className="absolute bottom-full right-2 mb-2 w-80 max-w-[calc(100%-1rem)] bg-[#043240] border border-white/15 rounded-xl shadow-lg p-4 space-y-4 z-30 max-h-[72dvh] overflow-y-auto score-scroll">
+          <section
+            ref={dockPanelRef}
+            tabIndex={-1}
+            aria-label="Ansicht"
+            className="absolute bottom-full right-2 mb-2 w-80 max-w-[calc(100%-1rem)] bg-[#043240] border border-white/15 rounded-xl shadow-lg p-4 space-y-4 z-30 max-h-[72dvh] overflow-y-auto score-scroll"
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Ansicht</h2>
               <button
@@ -2738,9 +2753,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               {/* Layout */}
               <div className="space-y-1.5">
                 <span className="block text-[11px] text-zinc-400">Layout</span>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-black/30 rounded-lg">
+                <div role="group" aria-label="Layout" className="grid grid-cols-2 gap-1 p-1 bg-black/30 rounded-lg">
                   <button
                     type="button"
+                    aria-pressed={layoutMode === 'page'}
                     onClick={() => handleLayoutChange('page')}
                     className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
                       layoutMode === 'page'
@@ -2752,6 +2768,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={layoutMode === 'horizontal'}
                     onClick={() => handleLayoutChange('horizontal')}
                     className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
                       layoutMode === 'horizontal'
@@ -2766,8 +2783,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
               {/* Stave Profile */}
               <div className="space-y-1.5">
-                <span className="block text-[11px] text-zinc-400">Notation</span>
-                <div className="grid grid-cols-2 gap-1.5">
+                <span className="block text-[11px] text-zinc-400">Notenformat</span>
+                <div role="group" aria-label="Notenformat" className="grid grid-cols-2 gap-1.5">
                   {(
                     [
                       ['default', 'Automatisch'],
@@ -2779,6 +2796,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                     <button
                       key={key}
                       type="button"
+                      aria-pressed={staveProfile === key}
                       onClick={() => handleStaveProfileChange(key)}
                       className={`py-1.5 px-2 text-xs rounded-md transition-colors ${
                         staveProfile === key
@@ -2815,7 +2833,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               {/* Auto-scroll */}
               <div className="space-y-1.5">
                 <span className="block text-[11px] text-zinc-400">Auto-Scroll</span>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-black/30 rounded-lg">
+                <div role="group" aria-label="Auto-Scroll" className="grid grid-cols-3 gap-1 p-1 bg-black/30 rounded-lg">
                   {(
                     [
                       ['continuous', 'Fließend'],
@@ -2826,6 +2844,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                     <button
                       key={key}
                       type="button"
+                      aria-pressed={scrollMode === key}
                       onClick={() => handleScrollModeChange(key)}
                       className={`py-1 text-[11px] font-medium rounded-md transition-colors ${
                         scrollMode === key
@@ -2845,7 +2864,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                   value={darkPreference === undefined ? 'auto' : darkPreference ? 'dark' : 'light'}
                   onChange={(e) => {
                     const value = e.target.value;
-                    setDarkPreference(value === 'auto' ? undefined : value === 'dark');
+                    const dark = value === 'auto' ? undefined : value === 'dark';
+                    setDarkPreference(dark);
+                    rememberPlayerPreferences({dark});
                   }}
                   className="rounded-md border border-white/15 bg-[#032029] px-2 py-1.5 text-zinc-100 [color-scheme:dark]"
                 >
@@ -2875,12 +2896,15 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 </label>
               </div>
             </div>
-          </div>
+          </section>
         )}
 
         {/* Popover: Soundslice-style context menu (compact controls + sharing) */}
         {activePopover === 'menu' && (
-          <div
+          <section
+            ref={dockPanelRef}
+            tabIndex={-1}
+            aria-label="Optionen"
             className="absolute bottom-full right-2 mb-2 w-64 max-w-[calc(100%-1rem)] bg-[#043240] border border-white/15 rounded-xl shadow-lg z-30 overflow-hidden flex flex-col max-h-[72dvh]"
             onClick={(e) => e.stopPropagation()}
           >
@@ -2888,7 +2912,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               <span className="text-xs font-semibold text-zinc-100">Optionen</span>
               <button
                 type="button"
-                onClick={() => setActivePopover(null)}
+                onClick={() => {
+                  setActivePopover(null);
+                  moreButtonRef.current?.focus();
+                }}
                 className="p-1 text-zinc-400 hover:text-white rounded"
                 aria-label="Menü schließen"
               >
@@ -2897,6 +2924,53 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             </div>
 
             <div className="py-1.5 overflow-y-auto score-scroll">
+              <div className="border-b border-white/10 pb-1.5 @min-[34rem]/transport:hidden">
+                <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-400">
+                  Player
+                </div>
+                <DockMenuRow
+                  icon={<RotateCcw className="w-3.5 h-3.5" />}
+                  label="An den Anfang"
+                  onClick={() => {
+                    handleStop();
+                    setActivePopover(null);
+                  }}
+                />
+                <DockMenuRow
+                  icon={<Repeat className="w-3.5 h-3.5" />}
+                  label="Schleife"
+                  active={isLooping}
+                  onClick={handleToggleLoop}
+                />
+                <DockMenuRow
+                  icon={<MetronomeIcon className="w-3.5 h-3.5" />}
+                  label="Metronom"
+                  active={metronomeOn}
+                  onClick={handleToggleMetronome}
+                />
+                {score && (
+                  <DockMenuRow
+                    icon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                    label="Spuren & Mixer"
+                    hint={visibleTrackLabel}
+                    onClick={() => setActivePopover('mixer')}
+                  />
+                )}
+                <DockMenuRow
+                  icon={<Rows3 className="w-3.5 h-3.5" />}
+                  label="Ansicht"
+                  onClick={() => setActivePopover('view')}
+                />
+              </div>
+              {playbackRange && (
+                <div className="border-b border-white/10 @min-[40rem]/transport:hidden">
+                  <DockMenuRow
+                    icon={<X className="w-3.5 h-3.5" />}
+                    label="A–B-Auswahl aufheben"
+                    onClick={handleClearRange}
+                  />
+                </div>
+              )}
               <div className="px-3 py-1 text-[10px] uppercase tracking-wider text-zinc-400">
                 Teilen
               </div>
@@ -2969,7 +3043,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 />
               )}
             </div>
-          </div>
+          </section>
         )}
 
         {/* Full-Width Interactive Progress Scrubber */}
@@ -2995,8 +3069,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         </div>
 
         {/* Main Transport Controls Row */}
-        <div className="grid items-center gap-x-3 gap-y-1 px-2 py-1.5 @min-[34rem]/transport:grid-cols-[auto_minmax(0,1fr)] sm:px-3">
-          <div className="flex flex-wrap items-center gap-0.5 sm:flex-nowrap sm:gap-1 min-w-0">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 px-2 py-1.5 @min-[34rem]/transport:gap-x-3 sm:px-3">
+          <div className="flex items-center gap-0.5 sm:gap-1">
             <button
               type="button"
               onClick={handlePlayPause}
@@ -3025,7 +3099,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleStop}
-              className="w-8 @min-[26rem]/transport:w-9 h-9 rounded-lg flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+              className="w-9 h-9 rounded-lg hidden @min-[34rem]/transport:flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
               title="An den Anfang"
               aria-label="An den Anfang"
             >
@@ -3035,7 +3109,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleToggleLoop}
-              className={`w-8 @min-[26rem]/transport:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-9 h-9 rounded-lg hidden @min-[34rem]/transport:flex items-center justify-center transition-colors shrink-0 ${
                 isLooping
                   ? 'bg-blue-600/25 text-blue-400 hover:bg-blue-600/35'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -3051,7 +3125,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               <button
                 type="button"
                 onClick={handleClearRange}
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-amber-300 hover:text-amber-200 bg-amber-500/15 rounded-md whitespace-nowrap shrink-0"
+                className="hidden @min-[40rem]/transport:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-amber-300 hover:text-amber-200 bg-amber-500/15 rounded-md whitespace-nowrap shrink-0"
                 title="A–B-Auswahl aufheben (Esc)"
               >
                 A–B
@@ -3106,7 +3180,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleToggleMetronome}
-              className={`w-8 @min-[26rem]/transport:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-9 h-9 rounded-lg hidden @min-[34rem]/transport:flex items-center justify-center transition-colors shrink-0 ${
                 metronomeOn
                   ? 'bg-blue-600/25 text-blue-300 hover:bg-blue-600/35'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -3128,7 +3202,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 ref={mixerButtonRef}
                 type="button"
                 onClick={() => setActivePopover((prev) => (prev === 'mixer' || prev === 'sound' ? null : 'mixer'))}
-                className={`mr-auto sm:mr-1 min-w-9 flex items-center justify-center gap-1.5 h-9 px-2 rounded-lg text-xs font-medium border border-white/15 ${
+                className={`mr-auto sm:mr-1 min-w-9 hidden @min-[34rem]/transport:flex items-center justify-center gap-1.5 h-9 px-2 rounded-lg text-xs font-medium border border-white/15 ${
                   activePopover === 'mixer' || activePopover === 'sound'
                     ? 'bg-white/15 text-white'
                     : 'hover:bg-white/10'
@@ -3152,7 +3226,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={() => setActivePopover((prev) => (prev === 'view' ? null : 'view'))}
-              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-9 h-9 rounded-lg hidden @min-[34rem]/transport:flex items-center justify-center transition-colors shrink-0 ${
                 activePopover === 'view'
                   ? 'bg-white/15 text-white'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -3179,6 +3253,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             </button>
 
             <button
+              ref={moreButtonRef}
               type="button"
               onClick={() => setActivePopover((prev) => (prev === 'menu' ? null : 'menu'))}
               className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${

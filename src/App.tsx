@@ -26,8 +26,9 @@ interface RouteConfig {
   fileUrl: string | null;
   demo: string;
   showHeader: boolean;
-  layout: 'page' | 'horizontal';
-  stave: StaveModeParam;
+  layout?: SliceRecord['defaultLayout'];
+  defaultLayout: SliceRecord['defaultLayout'];
+  stave?: StaveModeParam;
   tracks: number[];
   fretboard: boolean;
   metronome: boolean;
@@ -65,14 +66,14 @@ function parseRouteConfig(): RouteConfig {
   // single-strip (horizontal) layout below 640px unless the URL says otherwise.
   const narrowViewport =
     typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 640;
-  const layout: 'page' | 'horizontal' =
-    layoutParam === 'horizontal' || (!layoutParam && narrowViewport) ? 'horizontal' : 'page';
+  const layout = layoutParam === 'horizontal' || layoutParam === 'page' ? layoutParam : undefined;
+  const defaultLayout = narrowViewport ? 'horizontal' : 'page';
 
   const staveParam = params.get('stave');
-  const stave: StaveModeParam =
-    staveParam === 'scoretab' || staveParam === 'tab' || staveParam === 'score'
+  const stave: StaveModeParam | undefined =
+    staveParam === 'default' || staveParam === 'scoretab' || staveParam === 'tab' || staveParam === 'score'
       ? staveParam
-      : 'default';
+      : undefined;
 
   const tracks = (params.get('track') ?? '')
     .split(',')
@@ -115,6 +116,7 @@ function parseRouteConfig(): RouteConfig {
     demo,
     showHeader,
     layout,
+    defaultLayout,
     stave,
     tracks,
     fretboard,
@@ -305,9 +307,6 @@ export default function App() {
     }
 
     const qs = new URLSearchParams(window.location.search);
-    const embedLayout = qs.has('layout')
-      ? routeConfig.layout
-      : activeSlice?.defaultLayout || routeConfig.layout;
     const embedFretboard = qs.has('fretboard')
       ? routeConfig.fretboard
       : activeSlice?.showFretboard || routeConfig.fretboard;
@@ -320,7 +319,8 @@ export default function App() {
           initialFileUrl={routeConfig.fileUrl}
           demoId={routeConfig.demo}
           initialShowHeader={routeConfig.showHeader}
-          initialLayout={embedLayout}
+          initialLayout={routeConfig.layout}
+          defaultLayout={activeSlice?.defaultLayout ?? routeConfig.defaultLayout}
           initialStaveProfile={routeConfig.stave}
           initialTracks={routeConfig.tracks}
           initialFretboard={embedFretboard}
@@ -519,6 +519,7 @@ export default function App() {
               }
               initialShowHeader={routeConfig.showHeader}
               initialLayout={routeConfig.layout}
+              defaultLayout={routeConfig.defaultLayout}
               initialStaveProfile={routeConfig.stave}
               initialTracks={routeConfig.tracks}
               initialFretboard={routeConfig.fretboard}

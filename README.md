@@ -120,6 +120,10 @@ Iframe ist wie der Player in „Warm-Up: Joggen – Sprinten“ standardmäßig
 Unter **Spuren & Mixer** zeigt das Häkchen, welche Spur in der Partitur
 erscheint. Lautstärke, Solo und Stummschaltung steuern unabhängig davon den Ton.
 
+TabSlice merkt sich SoundFont, Notenformat, Seiten-/Horizontalansicht,
+Notenzoom, Farbschema und Auto-Scroll im Browser.
+Explizite Werte im Einbettungslink, etwa `sf=sonivox` oder `dark=0`, haben Vorrang.
+
 Mit **Ansicht → Farbschema → Automatisch** übernimmt der Player den
 Hell-/Dunkelmodus der Bass-Camp-Lektion. Die Community setzt das dafür nötige
 `color-scheme` bereits auf der Seite. Bei anderen Websites mit eigener

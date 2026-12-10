@@ -160,8 +160,8 @@ export function buildSliceEmbedUrl(sliceId: string, options?: EmbedUrlOptions): 
   const base = `${window.location.origin}/slices/${encodeURIComponent(sliceId)}/embed/`;
   const params = new URLSearchParams();
   if (options?.showHeader === false) params.set('header', '0');
-  if (options?.layout === 'horizontal') params.set('layout', 'horizontal');
-  if (options?.stave && options.stave !== 'default') params.set('stave', options.stave);
+  if (options?.layout) params.set('layout', options.layout);
+  if (options?.stave) params.set('stave', options.stave);
   if (options?.tracks?.length) params.set('track', options.tracks.join(','));
   if (options?.metronome) params.set('metronome', '1');
   if (options?.countIn && options.countIn !== 'first') params.set('countin', options.countIn);

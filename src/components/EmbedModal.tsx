@@ -118,8 +118,8 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
   const externalIframeSnippet = useMemo(() => {
     const params = new URLSearchParams({embed: '1', file: externalUrl.trim()});
     if (!showHeader) params.set('header', '0');
-    if (layout === 'horizontal') params.set('layout', 'horizontal');
-    if (stave !== 'default') params.set('stave', stave);
+    params.set('layout', layout);
+    params.set('stave', stave);
     if (metronome) params.set('metronome', '1');
     if (countIn !== 'first') params.set('countin', countIn);
     if (loop) params.set('loop', '1');
