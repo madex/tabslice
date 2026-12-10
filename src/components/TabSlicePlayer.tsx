@@ -3120,13 +3120,13 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-end min-w-0 gap-0.5 sm:gap-1">
+          <div className="@container/player-tools flex items-center justify-end min-w-0 gap-0.5 sm:gap-1">
             {score && (
               <button
                 ref={mixerButtonRef}
                 type="button"
                 onClick={() => setActivePopover((prev) => (prev === 'mixer' || prev === 'sound' ? null : 'mixer'))}
-                className={`mr-auto sm:mr-1 min-w-0 flex items-center gap-1.5 h-9 px-2 rounded-lg text-xs font-medium border border-white/15 ${
+                className={`mr-auto sm:mr-1 min-w-9 flex items-center justify-center gap-1.5 h-9 px-2 rounded-lg text-xs font-medium border border-white/15 ${
                   activePopover === 'mixer' || activePopover === 'sound'
                     ? 'bg-white/15 text-white'
                     : 'hover:bg-white/10'
@@ -3137,9 +3137,13 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 aria-controls={activePopover === 'mixer' || activePopover === 'sound' ? 'tabslice-mixer' : undefined}
               >
                 <SlidersHorizontal className="w-4 h-4 shrink-0 text-blue-300" />
-                <span className="hidden sm:inline whitespace-nowrap text-blue-200">Spuren &amp; Mixer:</span>
-                <span className="truncate max-w-48">{visibleTrackLabel || 'Spuren & Mixer'}</span>
-                <ChevronDown className="w-3 h-3 shrink-0 text-zinc-400" />
+                <span className="hidden min-w-0 items-center gap-1.5 @min-[20rem]/player-tools:flex">
+                  <span className="whitespace-nowrap text-blue-200">
+                    Spuren &amp; Mixer{visibleTrackLabel && ':'}
+                  </span>
+                  {visibleTrackLabel && <span className="max-w-48 truncate">{visibleTrackLabel}</span>}
+                  <ChevronDown className="w-3 h-3 shrink-0 text-zinc-400" />
+                </span>
               </button>
             )}
 
