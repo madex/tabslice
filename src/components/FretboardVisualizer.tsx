@@ -137,10 +137,10 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
               <stop offset="50%" stopColor="#231A16" />
               <stop offset="100%" stopColor="#1B1411" />
             </linearGradient>
-            <linearGradient id="fret-wire" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#94A3B8" />
-              <stop offset="50%" stopColor="#E2E8F0" />
-              <stop offset="100%" stopColor="#64748B" />
+            <linearGradient id="fret-wire" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#8B919A" />
+              <stop offset="45%" stopColor="#E2E8F0" />
+              <stop offset="100%" stopColor="#737B86" />
             </linearGradient>
           </defs>
 
@@ -165,19 +165,6 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
             rx={1.5}
             fill="#E7E2D8"
           />
-
-          {/* Capo bar if present */}
-          {capo > 0 && capo <= FRET_COUNT && (
-            <rect
-              x={fretX[capo] - 4}
-              y={boardTop - 3}
-              width={5}
-              height={boardHeight + 6}
-              rx={2}
-              fill="#F59E0B"
-              opacity={0.85}
-            />
-          )}
 
           {/* Fret inlays */}
           {INLAY_FRETS.map((f) => {
@@ -207,24 +194,24 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
           {fretX.map((x, idx) => {
             if (idx === 0) return null;
             const labelX = (fretX[idx - 1] + x) / 2;
+            const wireWidth = idx === DOUBLE_INLAY_FRET ? 4 : 3;
             const showNumber = INLAY_FRETS.includes(idx) || idx === 1;
             return (
               <g key={`fret-${idx}`}>
-                <line
-                  x1={x}
-                  y1={boardTop}
-                  x2={x}
-                  y2={boardTop + boardHeight}
-                  stroke="url(#fret-wire)"
-                  strokeWidth={idx === 12 ? 2.1 : 1.5}
-                  opacity={0.75}
+                <rect
+                  x={x - wireWidth / 2}
+                  y={boardTop}
+                  width={wireWidth}
+                  height={boardHeight}
+                  rx={1}
+                  fill="url(#fret-wire)"
                 />
                 {showNumber && (
                   <text
                     x={labelX}
                     y={boardTop + boardHeight + 16}
                     textAnchor="middle"
-                    fill="#71717A"
+                    fill="#AEBFCC"
                     fontSize={10.5}
                     fontFamily="JetBrains Mono, monospace"
                   >
@@ -234,6 +221,19 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
               </g>
             );
           })}
+
+          {/* Capo bar if present */}
+          {capo > 0 && capo <= FRET_COUNT && (
+            <rect
+              x={fretX[capo] - 4}
+              y={boardTop - 3}
+              width={5}
+              height={boardHeight + 6}
+              rx={2}
+              fill="#F59E0B"
+              opacity={0.85}
+            />
+          )}
 
           {/* Strings & open-string labels */}
           {effectiveTuning.map((midi, rowIdx) => {
