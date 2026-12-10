@@ -27,10 +27,12 @@
   --color-blue-500: #32778b;
   --color-blue-600: #0e6079;
   --score-cursor: #0e6079;
+  --score-active-note: #c9361d;
 }
 
 .at-surface-dark {
   --score-cursor: #93c6d4;
+  --score-active-note: #ff7063;
 }
 
 /* alphaTab cursor, A–B selection and active notes */
@@ -51,9 +53,9 @@
   border-block: 2px solid color-mix(in srgb, var(--score-cursor) 65%, transparent);
 }
 
-.at-highlight * {
-  fill: var(--score-cursor);
-  stroke: var(--score-cursor);
+/* alphaTab renders noteheads and TAB numbers as SVG text. */
+.tabslice-player .at-highlight text {
+  fill: var(--score-active-note);
 }
 
 /* Crisp custom scrollbars for the score canvas & side panels */
