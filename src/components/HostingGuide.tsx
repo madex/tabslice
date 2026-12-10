@@ -251,7 +251,7 @@ pm2 save`;
                 <tr>
                   <td className="py-2 pr-4 font-mono text-zinc-900">sf</td>
                   <td className="py-2 pr-4 font-mono">generaluser | fluidr3 | musescore | sonivox</td>
-                  <td className="py-2">SoundFont-Auswahl (Standard: GeneralUser GS 2.0.3)</td>
+                  <td className="py-2">SoundFont-Auswahl (Iframe-Standard: Sonivox Kompakt)</td>
                 </tr>
               </tbody>
             </table>
@@ -272,7 +272,7 @@ pm2 save`;
               alphaTab (MPL-2.0)
               <ExternalLink className="w-3 h-3" />
             </a>
-            . Standard-SoundFont:{' '}
+            . Optionale Soundbank:{' '}
             <a
               href="https://www.schristiancollins.com/generaluser.php"
               target="_blank"

@@ -9,15 +9,15 @@ import {
   Download,
   FileAudio,
   FolderOpen,
-  Gauge,
   Guitar,
-  Layers,
   Link2,
   Maximize2,
   Minimize2,
+  Minus,
   MoreHorizontal,
   Pause,
   Play,
+  Plus,
   Printer,
   Repeat,
   RotateCcw,
@@ -42,6 +42,7 @@ import {
   StaveModeParam,
   buildSliceIframeCode,
   buildSliceShareUrl,
+  formatNameFallback,
 } from '../types/slice';
 import {ActiveFretNote, FretboardVisualizer} from './FretboardVisualizer';
 import {MetronomeIcon} from './MetronomeIcon';
@@ -104,49 +105,37 @@ interface AudioTrackState {
   offsetMs: number;
 }
 
-type PopoverType = 'tracks' | 'mixer' | 'sound' | 'speed' | 'view' | 'menu' | null;
+type PopoverType = 'mixer' | 'sound' | 'speed' | 'view' | 'menu' | null;
 
 const ACCEPTED_EXTENSIONS = '.gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8,.xml,.musicxml,.mxl,.cap,.tex';
 const SPEED_PRESETS = [0.5, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 const SOUNDFONT_STORAGE_KEY = 'tabslice:soundfont:v2';
-const DEFAULT_ZOOM = 0.8;
+const DEFAULT_ZOOM = 0.9;
 
 const SOUNDFONT_OPTIONS: Array<{
   id: SoundFontPresetId;
   name: string;
   hint: string;
-  url: string;
-  fallbackUrl?: string;
 }> = [
   {
     id: 'generaluser',
     name: 'GeneralUser GS 2.0.3',
-    hint: 'Standard · 30,8 MB · CDN',
-    // Fastly-backed GitHub raw; CORS enabled, so the browser loads it directly
-    // instead of streaming 30 MB through the NAS.
-    url: 'https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2',
-    fallbackUrl: '/api/soundfonts/generaluser',
+    hint: '30,8 MB',
   },
   {
     id: 'fluidr3',
     name: 'FluidR3 GM (Studio)',
-    hint: 'Alternative · 22 MB · CDN',
-    url: 'https://raw.githubusercontent.com/musescore/MuseScore/v3.6.2/share/sound/FluidR3Mono_GM.sf3',
-    fallbackUrl: '/api/soundfonts/fluidr3',
+    hint: '22 MB',
   },
   {
     id: 'musescore',
     name: 'MuseScore General HD',
-    hint: 'Konzert · 38 MB · CDN',
-    url: 'https://huggingface.co/MuScriptor/assets/resolve/main/MuseScore_General.sf3',
-    fallbackUrl: '/api/soundfonts/musescore',
+    hint: '38 MB',
   },
   {
     id: 'sonivox',
     name: 'Sonivox Kompakt',
-    hint: 'Schnell · 1,3 MB · CDN',
-    url: 'https://cdn.jsdelivr.net/npm/@coderline/alphatab@1.9.0/dist/soundfont/sonivox.sf2',
-    fallbackUrl: `${import.meta.env.BASE_URL}soundfont/sonivox.sf2`,
+    hint: 'Schnell · 1,3 MB',
   },
 ];
 
@@ -166,15 +155,9 @@ const INSTRUMENT_PRESETS: Array<{program: number; label: string}> = [
   {program: 0, label: 'Klavier (Acoustic Grand)'},
 ];
 
-function getInitialSoundFont(paramSf?: SoundFontPresetId): SoundFontId {
-  if (
-    paramSf === 'generaluser' ||
-    paramSf === 'fluidr3' ||
-    paramSf === 'musescore' ||
-    paramSf === 'sonivox'
-  ) {
-    return paramSf;
-  }
+function getInitialSoundFont(paramSf: SoundFontPresetId | undefined, isEmbedMode: boolean): SoundFontPresetId {
+  if (paramSf) return paramSf;
+  if (isEmbedMode) return 'sonivox';
   try {
     const saved = window.localStorage.getItem(SOUNDFONT_STORAGE_KEY);
     if (
@@ -193,14 +176,8 @@ function getInitialSoundFont(paramSf?: SoundFontPresetId): SoundFontId {
   return isIosLike() ? 'sonivox' : 'generaluser';
 }
 
-function getSoundFontUrl(id: SoundFontId): string {
-  const found = SOUNDFONT_OPTIONS.find((opt) => opt.id === id);
-  return found ? found.url : SOUNDFONT_OPTIONS[0].url;
-}
-
-function getSoundFontFallbackUrl(id: SoundFontId): string | null {
-  if (id === 'custom') return null;
-  return SOUNDFONT_OPTIONS.find((opt) => opt.id === id)?.fallbackUrl ?? null;
+function getSoundFontUrl(id: SoundFontPresetId): string {
+  return `${import.meta.env.BASE_URL}api/soundfonts/${id}`;
 }
 
 function formatTime(ms: number): string {
@@ -370,8 +347,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
-  const trackPickerRef = useRef<HTMLElement>(null);
-  const trackPickerButtonRef = useRef<HTMLButtonElement>(null);
+  const mixerPanelRef = useRef<HTMLElement>(null);
+  const mixerButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const soundFontInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
@@ -403,14 +380,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const audioSyncPointsRef = useRef<AudioSyncPoint[]>([]);
 
   // SoundFont & playback state
-  const [activeSoundFont, setActiveSoundFont] = useState<SoundFontId>(() =>
-    getInitialSoundFont(initialSoundFont),
-  );
+  const [initialSoundFontId] = useState(() => getInitialSoundFont(initialSoundFont, isEmbedMode));
+  const [activeSoundFont, setActiveSoundFont] = useState<SoundFontId>(initialSoundFontId);
   const [customSoundFontName, setCustomSoundFontName] = useState<string | null>(null);
   const [soundFontProgress, setSoundFontProgress] = useState<number>(0);
   const [isSwitchingSoundFont, setIsSwitchingSoundFont] = useState<boolean>(false);
-  const activeSoundFontRef = useRef<SoundFontId>(activeSoundFont);
-  const soundFontFallbackTriedRef = useRef<boolean>(false);
   const [isPlayerReady, setIsPlayerReady] = useState<boolean>(false);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTimeMs, setCurrentTimeMs] = useState<number>(0);
@@ -457,7 +431,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const [activePopover, setActivePopover] = useState<PopoverType>(null);
 
   useEffect(() => {
-    if (activePopover === 'tracks') trackPickerRef.current?.focus();
+    if (activePopover === 'mixer' || activePopover === 'sound') mixerPanelRef.current?.focus();
   }, [activePopover]);
 
   // Share menu / embed dialog
@@ -684,7 +658,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         }
         const buffer = await response.arrayBuffer();
         const headerExt = response.headers.get('X-Slice-Ext')?.toLowerCase();
-        const rawName = decodeURIComponent(url.split('/').pop()?.split('?')[0] || '');
+        const rawName = decodeURIComponent(new URL(url, window.location.href).pathname.split('/').pop() || '');
         const fileName =
           fileNameHint ||
           (rawName && rawName !== 'file' ? rawName : 'Partitur.gp');
@@ -715,7 +689,6 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     const scrollEl = viewportRef.current;
     if (!mountEl || !scrollEl) return;
 
-    const initialSfId = getInitialSoundFont(initialSoundFont);
     const settings = new alphaTab.Settings();
     settings.core.fontDirectory = `${import.meta.env.BASE_URL}font/`;
     settings.core.engine = 'svg';
@@ -738,7 +711,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     settings.player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
     settings.player.enableCursor = true;
     settings.player.enableUserInteraction = true;
-    settings.player.soundFont = getSoundFontUrl(initialSfId);
+    settings.player.soundFont = getSoundFontUrl(initialSoundFontId);
     settings.player.scrollElement = scrollEl;
     settings.player.scrollMode = alphaTab.ScrollMode.Continuous;
     settings.player.scrollOffsetY = -28;
@@ -760,18 +733,6 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     });
 
     api.player?.soundFontLoadFailed.on((err: Error) => {
-      // A CDN can be blocked (corporate network, outage, CORS proxy). Retry the
-      // same bank from the local server cache once before giving up.
-      const sfId = activeSoundFontRef.current;
-      const fallbackUrl = getSoundFontFallbackUrl(sfId);
-      if (fallbackUrl && !soundFontFallbackTriedRef.current) {
-        soundFontFallbackTriedRef.current = true;
-        setSoundFontProgress(0);
-        setIsSwitchingSoundFont(true);
-        setErrorBanner(null);
-        api.loadSoundFont(fallbackUrl, false);
-        return;
-      }
       setIsSwitchingSoundFont(false);
       setErrorBanner(
         `SoundFont konnte nicht geladen werden${err?.message ? ` (${err.message})` : ''}.`,
@@ -1048,10 +1009,13 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               ? new Uint8Array(msg.data)
               : null;
         if (bytes) {
-          const name = typeof msg.fileName === 'string' ? msg.fileName : 'GuitarPro.gp';
+          const name = typeof msg.fileName === 'string' ? msg.fileName.split(/[/\\]/).pop() : null;
           setErrorBanner(null);
           setIsLoadingScore(true);
-          setSourceLabel(name);
+          setLocalDraftFile(null);
+          setRemoteFileUrl(null);
+          setRemoteFileName(null);
+          setSourceLabel(name || 'GuitarPro.gp');
           api.load(bytes);
         }
       } else if (msg.type === 'tabslice:loadUrl' && typeof msg.url === 'string') {
@@ -1274,14 +1238,12 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     const api = apiRef.current;
     if (!api) return;
     setActiveSoundFont(sfId);
-    activeSoundFontRef.current = sfId;
-    soundFontFallbackTriedRef.current = false;
     setCustomSoundFontName(null);
     setIsSwitchingSoundFont(true);
     setSoundFontProgress(0);
     setErrorBanner(null);
     try {
-      window.localStorage.setItem(SOUNDFONT_STORAGE_KEY, sfId);
+      if (!isEmbedMode) window.localStorage.setItem(SOUNDFONT_STORAGE_KEY, sfId);
     } catch {
       // Ignore
     }
@@ -1298,8 +1260,6 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     reader.onload = () => {
       if (reader.result instanceof ArrayBuffer) {
         setActiveSoundFont('custom');
-        activeSoundFontRef.current = 'custom';
-        soundFontFallbackTriedRef.current = true;
         setCustomSoundFontName(file.name);
         api.loadSoundFont(new Uint8Array(reader.result), false);
       }
@@ -1419,9 +1379,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     apiRef.current.renderTracks(score.tracks);
   };
 
-  const closeTrackPicker = () => {
+  const closeMixer = () => {
     setActivePopover(null);
-    trackPickerButtonRef.current?.focus();
+    mixerButtonRef.current?.focus();
   };
 
   const handleToggleTrackMute = (track: alphaTab.model.Track) => {
@@ -1646,7 +1606,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     if (isLooping) url.searchParams.set('loop', '1');
     if (showFretboard) url.searchParams.set('fretboard', '1');
     if (embedOptions.speed !== 100) url.searchParams.set('speed', String(embedOptions.speed));
-    if (activeSoundFont !== 'custom' && activeSoundFont !== 'generaluser') {
+    if (activeSoundFont !== 'custom') {
       url.searchParams.set('sf', activeSoundFont);
     }
     if (embedOptions.dark !== undefined) url.searchParams.set('dark', embedOptions.dark ? '1' : '0');
@@ -1700,11 +1660,17 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     return null;
   }, [localDraftFile, remoteFileUrl, remoteFileName, activeSlice]);
 
-  const displayTitle =
-    score?.title ||
-    activeSlice?.title ||
-    (isLoadingScore ? 'Partitur wird geladen…' : sourceLabel);
-  const displayArtist = score?.artist || activeSlice?.artist || '';
+  const loadedSlice = activeSlice && remoteFileUrl === `/api/slices/${encodeURIComponent(activeSlice.id)}/file`
+    ? activeSlice
+    : null;
+  const savedTitle = loadedSlice?.title.trim();
+  const legacyFallback = loadedSlice && (formatNameFallback(loadedSlice.fileName) || 'Unbenannte Partitur');
+  // Older uploads stored the formatted filename in the same field as a user-supplied title.
+  const hasCustomTitle = loadedSlice?.hasCustomTitle
+    ?? Boolean(savedTitle && savedTitle !== legacyFallback);
+  const title = (hasCustomTitle ? savedTitle : '') || score?.title?.trim();
+  const displayTitle = isLoadingScore ? 'Partitur wird geladen…' : title || sourceLabel;
+  const displayArtist = !isLoadingScore && title ? loadedSlice?.artist?.trim() || score?.artist?.trim() : '';
 
   const flashCopied = (label: string) => {
     setCopiedHint(label);
@@ -1854,6 +1820,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       style={{colorScheme: darkSheet ? 'dark' : 'light'}}
       className={`tabslice-player relative flex flex-col w-full h-full overflow-hidden ${
         darkSheet ? 'bg-[#043240] text-zinc-100' : 'bg-white text-[#06475b]'
+      } ${
+        (isEmbedMode || embedPreviewMode) && !isFullscreen
+          ? 'rounded-xl shadow-md ring-1 ring-black/8'
+          : ''
       }`}
     >
       {/* Hidden synchronized HTMLAudioElement for Audio-Spur / Backing Track */}
@@ -2010,74 +1980,21 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       <div className={`relative text-zinc-100 border-t border-white/10 shrink-0 select-none pb-[env(safe-area-inset-bottom)] [color-scheme:dark] ${
         darkSheet ? 'bg-[#032029]' : 'bg-[#06475b]'
       }`}>
-        {activePopover === 'tracks' && score && (
+        {activePopover === 'mixer' && score && (
           <section
-            ref={trackPickerRef}
-            id="tabslice-track-picker"
-            aria-labelledby="tabslice-track-picker-title"
+            ref={mixerPanelRef}
+            id="tabslice-mixer"
+            aria-labelledby="tabslice-mixer-title"
             tabIndex={-1}
             onKeyDown={(e) => {
               if (e.key !== 'Escape') return;
               e.stopPropagation();
-              closeTrackPicker();
+              closeMixer();
             }}
-            className="absolute bottom-full right-2 mb-2 w-72 max-w-[calc(100%-1rem)] max-h-[72dvh] flex flex-col bg-[#043240] border border-white/15 rounded-xl shadow-lg z-30"
-          >
-            <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10">
-              <div>
-                <h2 id="tabslice-track-picker-title" className="text-sm font-semibold">Spuren</h2>
-                <p className="text-[11px] text-zinc-300">Markierte Spuren erscheinen in der Partitur.</p>
-              </div>
-              <button
-                type="button"
-                onClick={closeTrackPicker}
-                className="p-1 text-zinc-300 hover:text-white rounded"
-                aria-label="Spurauswahl schließen"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="min-h-0 overflow-y-auto score-scroll p-2">
-              {score.tracks.map((track) => {
-                const name = getTrackName(track);
-                const isVisible = selectedTrackIndexes.includes(track.index);
-                return (
-                  <label key={track.index} className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 has-disabled:cursor-default ${
-                    isVisible ? 'bg-white/10 text-blue-200' : 'hover:bg-white/5'
-                  }`}>
-                    <input
-                      type="checkbox"
-                      checked={isVisible}
-                      disabled={isVisible && selectedTrackIndexes.length === 1}
-                      onChange={() => handleToggleTrackVisibility(track.index)}
-                      className="h-4 w-4 accent-blue-400 shrink-0"
-                    />
-                    <span className="min-w-0 truncate text-xs font-medium" title={name}>{name}</span>
-                  </label>
-                );
-              })}
-            </div>
-            {score.tracks.length > 1 && (
-              <div className="border-t border-white/10 px-4 py-2.5">
-                <button
-                  type="button"
-                  onClick={handleShowAllTracks}
-                  className="text-xs text-blue-200 hover:text-white font-medium"
-                >
-                  Alle Spuren anzeigen
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {activePopover === 'mixer' && score && (
-          <div
             className="absolute bottom-full right-2 mb-2 w-[370px] max-w-[calc(100%-1rem)] max-h-[min(72dvh,34rem)] flex flex-col bg-[#043240] border border-white/15 rounded-xl shadow-lg overflow-hidden z-30"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
-              <h2 className="text-sm font-semibold">Mixer</h2>
+              <h2 id="tabslice-mixer-title" className="text-sm font-semibold">Spuren &amp; Mixer</h2>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -2088,9 +2005,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActivePopover(null)}
+                  onClick={closeMixer}
                   className="p-1 text-zinc-300 hover:text-white rounded"
-                  aria-label="Mixer schließen"
+                  aria-label="Spuren und Mixer schließen"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -2241,16 +2158,21 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                       </div>
                     </div>
                   </div>
-                ) : (
-                  <p className="text-[11px] text-zinc-500 pl-5">
-                    GP7/8-Backing-Tracks erscheinen hier automatisch, oder lade eine eigene MP3/WAV-Spur mit eigener Lautstärke &amp; Mute.
-                  </p>
-                )}
+                ) : null}
               </div>
 
               {/* Notation / MIDI Instrument Tracks */}
+              <div className="flex items-center justify-between gap-2 px-4 py-2 text-[11px] text-zinc-300">
+                <span>Häkchen: in der Partitur sichtbar</span>
+                {score.tracks.length > 1 && (
+                  <button type="button" onClick={handleShowAllTracks} className="text-blue-200 hover:text-white whitespace-nowrap">
+                    Alle anzeigen
+                  </button>
+                )}
+              </div>
               {score.tracks.map((track) => {
                 const name = getTrackName(track);
+                const isVisible = selectedTrackIndexes.includes(track.index);
                 const isPerc = Boolean(track.staves[0]?.isPercussion);
                 const state = mixerState[track.index] ?? {
                   volume: 1,
@@ -2269,7 +2191,16 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                     className="px-4 py-2.5 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium truncate">{name}</span>
+                      <label className="flex min-w-0 cursor-pointer items-center gap-2 has-disabled:cursor-default">
+                        <input
+                          type="checkbox"
+                          checked={isVisible}
+                          disabled={isVisible && selectedTrackIndexes.length === 1}
+                          onChange={() => handleToggleTrackVisibility(track.index)}
+                          className="h-4 w-4 shrink-0 accent-blue-400"
+                        />
+                        <span className="truncate text-xs font-medium" title={name}>{name}</span>
+                      </label>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
@@ -2410,7 +2341,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 </div>
               </div>
             </div>
-          </div>
+          </section>
         )}
 
         {/* Popover: Direct BPM Input, Tempo, Count-In Mode & Tempo-Trainer */}
@@ -2705,9 +2636,17 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         )}
 
         {activePopover === 'sound' && (
-          <div
+          <section
+            ref={mixerPanelRef}
+            id="tabslice-mixer"
+            aria-label="SoundFont"
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return;
+              e.stopPropagation();
+              closeMixer();
+            }}
             className="absolute bottom-full right-2 mb-2 w-80 max-w-[calc(100%-1rem)] bg-[#043240] border border-white/15 rounded-xl shadow-lg p-4 space-y-4 z-30 max-h-[72dvh] overflow-y-auto score-scroll"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <button
@@ -2719,7 +2658,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setActivePopover(null)}
+                onClick={closeMixer}
                 className="p-1 text-zinc-400 hover:text-white rounded"
                 aria-label="SoundFont-Auswahl schließen"
               >
@@ -2779,7 +2718,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 </button>
               </div>
             </div>
-          </div>
+          </section>
         )}
 
         {activePopover === 'view' && (
@@ -3057,7 +2996,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
         {/* Main Transport Controls Row */}
         <div className="grid items-center gap-x-3 gap-y-1 px-2 py-1.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:px-3">
-          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+          <div className="flex flex-wrap items-center gap-0.5 sm:flex-nowrap sm:gap-1 min-w-0">
             <button
               type="button"
               onClick={handlePlayPause}
@@ -3086,7 +3025,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleStop}
-              className="w-9 h-9 rounded-lg flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+              className="w-8 min-[380px]:w-9 h-9 rounded-lg flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
               title="An den Anfang"
               aria-label="An den Anfang"
             >
@@ -3096,7 +3035,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleToggleLoop}
-              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-8 min-[380px]:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
                 isLooping
                   ? 'bg-blue-600/25 text-blue-400 hover:bg-blue-600/35'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -3120,37 +3059,52 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               </button>
             )}
 
-            <div className="px-1 flex items-center gap-1 text-[11px] font-mono tabular-nums text-zinc-300 whitespace-nowrap shrink-0">
+            <div className="px-0.5 min-[380px]:px-1 flex items-center gap-1 text-[11px] font-mono tabular-nums text-zinc-300 whitespace-nowrap shrink-0">
               <span>{formatTime(currentTimeMs)}</span>
-              <span className="text-zinc-400">/</span>
-              <span className="text-zinc-400">{formatTime(endTimeMs)}</span>
+              <span className="hidden min-[380px]:inline text-zinc-400">/</span>
+              <span className="hidden min-[380px]:inline text-zinc-400">{formatTime(endTimeMs)}</span>
+            </div>
+
+            <div className={`flex h-8 shrink-0 items-center gap-1 rounded-md pr-1 ${
+                activePopover === 'speed' || trainer.enabled || Math.abs(speed - 1) > 0.01
+                  ? 'bg-white/15 text-white'
+                  : 'bg-black/25 text-zinc-100'
+              }`}>
+              <button
+                type="button"
+                onClick={() => setActivePopover((prev) => (prev === 'speed' ? null : 'speed'))}
+                className="flex h-full items-center gap-1 whitespace-nowrap rounded-l-md px-2 font-mono text-xs font-semibold tabular-nums hover:bg-white/10"
+                title="Tempo, Einzähler und Tempo-Trainer"
+                aria-label={`Tempo: ${effectiveBpm} BPM`}
+                aria-expanded={activePopover === 'speed'}
+              >
+                {trainer.enabled && <TrendingUp className="hidden sm:block w-3.5 h-3.5 text-blue-400" />}
+                {effectiveBpm} BPM
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBpmChange(effectiveBpm - 1)}
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"
+                title="1 BPM langsamer"
+                aria-label="1 BPM langsamer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleBpmChange(effectiveBpm + 1)}
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"
+                title="1 BPM schneller"
+                aria-label="1 BPM schneller"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
             </div>
 
             <button
               type="button"
-              onClick={() => setActivePopover((prev) => (prev === 'speed' ? null : 'speed'))}
-              className={`h-8 px-2 rounded-md inline-flex items-center gap-1.5 text-xs font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
-                activePopover === 'speed' || trainer.enabled || Math.abs(speed - 1) > 0.01
-                  ? 'bg-white/15 text-white'
-                  : 'bg-black/25 text-zinc-100 hover:bg-black/40'
-              }`}
-              title="Tempo, Einzähler und Tempo-Trainer"
-              aria-label={`Tempo: ${effectiveBpm} BPM`}
-              aria-expanded={activePopover === 'speed'}
-            >
-              {trainer.enabled ? (
-                <TrendingUp className="w-3.5 h-3.5 shrink-0 text-blue-400" />
-              ) : (
-                <Gauge className="hidden sm:block w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="font-semibold">{effectiveBpm} BPM</span>
-              <ChevronDown className="w-3 h-3 shrink-0 text-zinc-300" />
-            </button>
-
-            <button
-              type="button"
               onClick={handleToggleMetronome}
-              className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-8 min-[380px]:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
                 metronomeOn
                   ? 'bg-blue-600/25 text-blue-300 hover:bg-blue-600/35'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -3167,40 +3121,25 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           </div>
 
           <div className="flex items-center justify-end min-w-0 gap-0.5 sm:gap-1">
-            {primaryTrack && (
-              <button
-                ref={trackPickerButtonRef}
-                type="button"
-                onClick={() => setActivePopover((prev) => (prev === 'tracks' ? null : 'tracks'))}
-                className={`mr-auto sm:mr-1 min-w-0 flex items-center gap-1.5 h-9 px-2 rounded-lg text-xs font-medium border border-white/15 ${
-                  activePopover === 'tracks' ? 'bg-white/15' : 'hover:bg-white/10'
-                }`}
-                title={`Spuren: ${visibleTrackLabel}`}
-                aria-label={`Spuren: ${visibleTrackLabel}`}
-                  aria-expanded={activePopover === 'tracks'}
-                  aria-controls={activePopover === 'tracks' ? 'tabslice-track-picker' : undefined}
-              >
-                <Layers className="w-4 h-4 shrink-0 text-blue-300" />
-                <span className="hidden sm:inline text-blue-200">Spuren:</span>
-                <span className="truncate max-w-48">{visibleTrackLabel}</span>
-                <ChevronDown className="w-3 h-3 shrink-0 text-zinc-400" />
-              </button>
-            )}
-
             {score && (
               <button
+                ref={mixerButtonRef}
                 type="button"
                 onClick={() => setActivePopover((prev) => (prev === 'mixer' || prev === 'sound' ? null : 'mixer'))}
-                className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+                className={`mr-auto sm:mr-1 min-w-0 flex items-center gap-1.5 h-9 px-2 rounded-lg text-xs font-medium border border-white/15 ${
                   activePopover === 'mixer' || activePopover === 'sound'
                     ? 'bg-white/15 text-white'
-                    : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                    : 'hover:bg-white/10'
                 }`}
-                title="Mixer"
-                aria-label="Mixer"
+                title="Spuren und Mixer"
+                aria-label={visibleTrackLabel ? `Spuren und Mixer: ${visibleTrackLabel}` : 'Spuren und Mixer'}
                 aria-expanded={activePopover === 'mixer' || activePopover === 'sound'}
+                aria-controls={activePopover === 'mixer' || activePopover === 'sound' ? 'tabslice-mixer' : undefined}
               >
-                <SlidersHorizontal className="w-4 h-4" />
+                <SlidersHorizontal className="w-4 h-4 shrink-0 text-blue-300" />
+                <span className="hidden sm:inline whitespace-nowrap text-blue-200">Spuren &amp; Mixer:</span>
+                <span className="truncate max-w-48">{visibleTrackLabel || 'Spuren & Mixer'}</span>
+                <ChevronDown className="w-3 h-3 shrink-0 text-zinc-400" />
               </button>
             )}
 

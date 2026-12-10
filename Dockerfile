@@ -20,8 +20,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=build /app/dist ./dist
-COPY --from=build /app/public ./public
 COPY server.ts tsconfig.json ./
+COPY src/types/slice.ts ./src/types/
 COPY examples ./examples
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
 COPY licenses ./licenses

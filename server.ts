@@ -6,6 +6,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import express from 'express';
 import type {NextFunction, Request, Response} from 'express';
+import {formatNameFallback, type SliceRecord} from './src/types/slice';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,7 +78,7 @@ const SOUNDFONT_PRESETS: SoundFontPreset[] = [
     description: 'Ultra-schnell bei langsamer Verbindung',
     fileName: 'sonivox.sf2',
     sizeLabel: '1,3 MB',
-    localPath: path.resolve(__dirname, 'public', 'soundfont', 'sonivox.sf2'),
+    localPath: fileURLToPath(new URL('./soundfont/sonivox.sf2', import.meta.resolve('@coderline/alphatab'))),
   },
 ];
 
@@ -102,22 +103,7 @@ const ALLOWED_EXTENSIONS = new Set([
 const ALLOWED_EXTENSIONS_LABEL =
   '.gp, .gp3–.gp8, .gpx, .xml, .musicxml, .mxl, .cap, .tex';
 
-export interface SliceRecord {
-  id: string;
-  title: string;
-  artist: string;
-  fileName: string;
-  ext: string;
-  sizeBytes: number;
-  tempo: number;
-  trackCount: number;
-  trackNames: string[];
-  barCount: number;
-  defaultLayout: 'page' | 'horizontal';
-  showFretboard: boolean;
-  source: 'upload' | 'folder';
-  createdAt: string;
-}
+export type {SliceRecord} from './src/types/slice';
 
 interface ParsedMeta {
   title: string;
@@ -433,11 +419,6 @@ function getExtension(fileName: string): string {
   const idx = fileName.lastIndexOf('.');
   if (idx === -1) return '';
   return fileName.slice(idx + 1).toLowerCase();
-}
-
-function formatNameFallback(fileName: string): string {
-  const base = fileName.replace(/\.[^.]+$/, '');
-  return base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function loadScoreForExt(bytes: Uint8Array, ext: string): alphaTab.model.Score {
@@ -819,6 +800,7 @@ async function startServer() {
       const record: SliceRecord = {
         id,
         title: customTitle || parsed.title,
+        hasCustomTitle: Boolean(customTitle),
         artist: customArtist || parsed.artist,
         fileName,
         ext,
@@ -879,6 +861,7 @@ async function startServer() {
       const record: SliceRecord = {
         id,
         title: customTitle || parsed.title || 'Neuer alphaTex-Slice',
+        hasCustomTitle: Boolean(customTitle),
         artist: customArtist || parsed.artist,
         fileName,
         ext: 'tex',
@@ -916,12 +899,10 @@ async function startServer() {
       }
 
       const current = uploaded[idx];
+      const customTitle = cleanTextHeader(req.body?.title);
       const updated: SliceRecord = {
         ...current,
-        title:
-          typeof req.body?.title === 'string' && req.body.title.trim()
-            ? cleanTextHeader(req.body.title)
-            : current.title,
+        ...(customTitle && {title: customTitle, hasCustomTitle: true}),
         artist:
           typeof req.body?.artist === 'string'
             ? cleanTextHeader(req.body.artist)

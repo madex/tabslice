@@ -46,7 +46,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
   const [showFretboard, setShowFretboard] = useState<boolean>(
     activeSlice?.showFretboard || false,
   );
-  const [soundFont, setSoundFont] = useState<SoundFontPresetId>('generaluser');
+  const [soundFont, setSoundFont] = useState<SoundFontPresetId | ''>('');
   const [speedPct, setSpeedPct] = useState<number>(100);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -82,7 +82,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
       loop,
       fretboard: showFretboard,
       speed: speedPct,
-      soundFont,
+      soundFont: soundFont || undefined,
     }),
     [width, height, layout, stave, startTrack, currentSlice, showHeader, metronome, countIn, loop, showFretboard, speedPct, soundFont],
   );
@@ -125,7 +125,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
     if (loop) params.set('loop', '1');
     if (showFretboard) params.set('fretboard', '1');
     if (speedPct !== 100) params.set('speed', String(speedPct));
-    if (soundFont !== 'generaluser') params.set('sf', soundFont);
+    if (soundFont) params.set('sf', soundFont);
     const url = `${window.location.origin}/?${params.toString()}`;
     return `<iframe class="tabslice-embed" src="${url}" width="${width || '100%'}" height="${height || DEFAULT_EMBED_HEIGHT}" frameborder="0" allowfullscreen=""></iframe>`;
   }, [externalUrl, width, height, showHeader, layout, stave, metronome, countIn, loop, showFretboard, speedPct, soundFont]);
@@ -282,10 +282,11 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
                 <label className="block text-xs font-medium text-zinc-700 mb-1">SoundFont</label>
                 <select
                   value={soundFont}
-                  onChange={(e) => setSoundFont(e.target.value as SoundFontPresetId)}
+                  onChange={(e) => setSoundFont(e.target.value as SoundFontPresetId | '')}
                   className="w-full px-2.5 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-900 focus:outline-none focus:border-blue-600"
                 >
-                  <option value="generaluser">GeneralUser GS 2.0.3 (Standard)</option>
+                  <option value="">Automatisch (Sonivox)</option>
+                  <option value="generaluser">GeneralUser GS 2.0.3</option>
                   <option value="fluidr3">FluidR3 GM (Studio)</option>
                   <option value="musescore">MuseScore HD</option>
                   <option value="sonivox">Sonivox Kompakt</option>

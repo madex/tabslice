@@ -1,6 +1,7 @@
 export interface SliceRecord {
   id: string;
   title: string;
+  hasCustomTitle?: boolean;
   artist: string;
   fileName: string;
   ext: string;
@@ -167,7 +168,7 @@ export function buildSliceEmbedUrl(sliceId: string, options?: EmbedUrlOptions): 
   if (options?.loop) params.set('loop', '1');
   if (options?.fretboard) params.set('fretboard', '1');
   if (options?.speed && options.speed !== 100) params.set('speed', String(options.speed));
-  if (options?.soundFont && options.soundFont !== 'generaluser') {
+  if (options?.soundFont) {
     params.set('sf', options.soundFont);
   }
   if (options?.dark !== undefined) params.set('dark', options.dark ? '1' : '0');
@@ -190,4 +191,9 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatNameFallback(fileName: string): string {
+  const base = fileName.replace(/\.[^.]+$/, '');
+  return base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
 }

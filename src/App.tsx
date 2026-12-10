@@ -313,7 +313,7 @@ export default function App() {
       : activeSlice?.showFretboard || routeConfig.fretboard;
 
     return (
-      <main className="w-screen h-[100dvh] overflow-hidden bg-white">
+      <main className="w-screen h-[100dvh] overflow-hidden p-2">
         <TabSlicePlayer
           isEmbedMode
           activeSlice={activeSlice}
@@ -499,7 +499,7 @@ export default function App() {
           <div
             className={
               embedPreviewMode
-                ? 'w-full max-w-[750px] shrink-0 rounded-lg border border-[#c3e2ea] shadow-sm overflow-hidden bg-white'
+                ? 'w-full max-w-[750px] shrink-0 p-2'
                 : 'flex-1 min-h-0 w-full'
             }
             style={embedPreviewMode ? {height: DEFAULT_EMBED_HEIGHT} : undefined}

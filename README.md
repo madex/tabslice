@@ -33,12 +33,13 @@ Spuren, Takte) und im Browser gerendert und abgespielt.
 
 - **Formate:** `.gp`, `.gp3`–`.gp8`, `.gpx`, MusicXML (`.xml`, `.musicxml`, `.mxl`),
   Capella (`.cap`) und alphaTex (`.tex`).
-- **Player:** Noten/TAB (Startzoom: 80 %), horizontale oder Seitenansicht, Spur-Solo/Mute, Lautstärke,
+- **Player:** Noten/TAB (Startzoom: 90 %), horizontale oder Seitenansicht, Spur-Solo/Mute, Lautstärke,
   Tempo-Regler (25–200 %), Metronom, Einzähler, A-B-Loop, Live-Griffbrett.
 - **Backing-Audio:** Eingebettete GP7/8-Audio-Spuren werden über die in der Datei
   gespeicherten Sync-Punkte (inkl. Frame-Padding) an der Partitur ausgerichtet.
-- **SoundFonts:** GeneralUser GS, FluidR3, MuseScore General, Sonivox (werden einmalig
-  serverseitig zwischengespeichert).
+- **SoundFonts:** Der Browser lädt sie vom TabSlice-Server. Iframes starten
+  standardmäßig mit dem mitgelieferten Sonivox (1,3 MB); GeneralUser GS, FluidR3
+  und MuseScore General werden bei der ersten Anforderung serverseitig zwischengespeichert.
 - **Zwei Wege zum Slice:**
   - Upload über die Admin-Bibliothek,
   - Datei per FTP/SFTP in `scores/` legen (Drop-Ordner).
@@ -116,8 +117,8 @@ Iframe ist wie der Player in „Warm-Up: Joggen – Sprinten“ standardmäßig
 420 px hoch und blendet den Titel mit `header=0` aus, da die Lektion schon eine
 Überschrift hat. `track=2` zeigt beim Öffnen die zweite Spur der Datei;
 `track=2,3` zeigt beide. Ohne gültige Angabe startet der Player mit der ersten Spur.
-Die sichtbare Auswahl lässt sich im Player jederzeit ändern; der Mixer regelt
-unabhängig davon, welche Spuren zu hören sind.
+Unter **Spuren & Mixer** zeigt das Häkchen, welche Spur in der Partitur
+erscheint. Lautstärke, Solo und Stummschaltung steuern unabhängig davon den Ton.
 
 Mit **Ansicht → Farbschema → Automatisch** übernimmt der Player den
 Hell-/Dunkelmodus der Bass-Camp-Lektion. Die Community setzt das dafür nötige
