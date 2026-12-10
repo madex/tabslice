@@ -28,8 +28,17 @@ export function isIosLike(): boolean {
   return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
 }
 
-export function enableIosPlaybackAudio(): void {
+export function enableIosPlaybackAudio(backingAudio?: HTMLAudioElement | null): void {
   if (!isIosLike()) return;
+
+  if (backingAudio?.paused) {
+    // WebKit grants playback permission to this element on a trusted gesture.
+    // Pause immediately so the score can start it in sync after the count-in.
+    void backingAudio.play().catch(() => {
+      // Pausing before playback starts can reject the play promise.
+    });
+    backingAudio.pause();
+  }
 
   const session = (navigator as Navigator & {audioSession?: AudioSessionLike}).audioSession;
   if (session) {

@@ -535,7 +535,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     };
     if (typeof audioAny.preservesPitch === 'boolean') audioAny.preservesPitch = true;
     if (typeof audioAny.webkitPreservesPitch === 'boolean') audioAny.webkitPreservesPitch = true;
-  }, [audioTrack.volume, audioTrack.muted, masterVolume, isMasterMuted, speed]);
+  }, [audioTrack.url, audioTrack.volume, audioTrack.muted, masterVolume, isMasterMuted, speed]);
 
   // Revoke previous Blob URLs when audioTrack changes or component unmounts
   useEffect(() => {
@@ -548,7 +548,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   }, [audioTrack.url]);
 
   const syncAudioTrackToTime = useCallback(
-    (timeMs: number, shouldPlay: boolean, songEndMs: number) => {
+    (timeMs: number, shouldPlay: boolean, songEndMs: number, isSeek = false) => {
       const audio = audioElRef.current;
       const track = audioTrackRef.current;
       if (!audio || !track.url) return;
@@ -565,7 +565,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       }
 
       const targetSec = Math.max(0, (audioTimeMs + track.offsetMs) / 1000);
-      if (Math.abs(audio.currentTime - targetSec) > 0.14) {
+      const drift = Math.abs(audio.currentTime - targetSec);
+      if (isSeek ? drift > 0.001 : !audio.seeking && drift > 0.14) {
         try {
           audio.currentTime = targetSec;
         } catch {
@@ -780,7 +781,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       if (rawAudio && rawAudio.length > 0) {
         const copy = new Uint8Array(rawAudio.byteLength);
         copy.set(rawAudio);
-        const blobUrl = URL.createObjectURL(new Blob([copy.buffer], {type: 'audio/mpeg'}));
+        // Guitar Pro embeds MP3 as well as MP4 audio (M4A).
+        const isMp4 = String.fromCharCode(...copy.subarray(4, 8)) === 'ftyp';
+        const blobUrl = URL.createObjectURL(new Blob([copy.buffer], {type: isMp4 ? 'audio/mp4' : 'audio/mpeg'}));
         setAudioTrack({
           url: blobUrl,
           name: 'Eingebettete Audio-Spur (Guitar Pro)',
@@ -845,7 +848,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
       // Keep synchronized Audio-Spur tightly locked to alphaTab playback timeline!
       const playing = apiRef.current?.playerState === 1;
-      syncAudioTrackToTime(e.currentTime, playing, e.endTime);
+      syncAudioTrackToTime(e.currentTime, playing, e.endTime, e.isSeek);
     });
 
     api.playbackRangeChanged.on((e) => {
@@ -1097,10 +1100,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             api.pause();
           } else {
             manualStopRef.current = false;
+            enableIosPlaybackAudio(audioElRef.current);
             if (midiReloadRef.current?.isReloading) {
               midiReloadRef.current.resumeOnLoad();
             } else {
-              enableIosPlaybackAudio();
               api.play();
             }
           }
@@ -1162,13 +1165,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       api.pause();
     } else {
       manualStopRef.current = false;
+      enableIosPlaybackAudio(audioElRef.current);
       if (midiReloadRef.current?.isReloading) {
         midiReloadRef.current.resumeOnLoad();
         return;
       }
-      // Safari/iOS mutes Web Audio with the hardware silent switch unless the
-      // page claims the "playback" audio session. Do it inside the tap gesture.
-      enableIosPlaybackAudio();
       api.countInVolume = countInMode === 'off' ? 0 : 1;
       api.play();
     }
@@ -1216,6 +1217,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const handleStartTempoTrainer = () => {
     const api = apiRef.current;
     if (!api || !isPlayerReady) return;
+    enableIosPlaybackAudio(audioElRef.current);
     clearPendingRepeatRestart();
     manualStopRef.current = false;
 
@@ -1765,9 +1767,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     if (!api || endTimeMs <= 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const nextMs = Math.round(ratio * endTimeMs);
-    api.timePosition = nextMs;
-    syncAudioTrackToTime(nextMs, isPlaying, endTimeMs);
+    api.timePosition = Math.round(ratio * endTimeMs);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
