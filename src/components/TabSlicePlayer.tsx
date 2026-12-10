@@ -248,19 +248,19 @@ function applySheetColors(settings: alphaTab.Settings, darkSheet: boolean) {
   const Color = alphaTab.model.Color;
   const res = settings.display.resources;
   if (darkSheet) {
-    res.mainGlyphColor = Color.fromJson('#F4F4F5')!;
-    res.secondaryGlyphColor = Color.fromJson('#A1A1AA')!;
-    res.scoreInfoColor = Color.fromJson('#E4E4E7')!;
-    res.staffLineColor = Color.fromJson('#528594')!;
-    res.barSeparatorColor = Color.fromJson('#93B6C0')!;
-    res.barNumberColor = Color.fromJson('#C3E2EA')!;
+    res.mainGlyphColor = Color.fromJson('#FFFFFF')!;
+    res.secondaryGlyphColor = Color.fromJson('#C2C2C2')!;
+    res.scoreInfoColor = Color.fromJson('#FFFFFF')!;
+    res.staffLineColor = Color.fromJson('#D1D1D1')!;
+    res.barSeparatorColor = Color.fromJson('#F2F2F2')!;
+    res.barNumberColor = Color.fromJson('#DADADA')!;
   } else {
-    res.mainGlyphColor = Color.fromJson('#18181B')!;
-    res.secondaryGlyphColor = Color.fromJson('#52525B')!;
-    res.scoreInfoColor = Color.fromJson('#18181B')!;
-    res.staffLineColor = Color.fromJson('#8DA4AB')!;
-    res.barSeparatorColor = Color.fromJson('#447584')!;
-    res.barNumberColor = Color.fromJson('#06475B')!;
+    res.mainGlyphColor = Color.fromJson('#000000')!;
+    res.secondaryGlyphColor = Color.fromJson('#333333')!;
+    res.scoreInfoColor = Color.fromJson('#171717')!;
+    res.staffLineColor = Color.fromJson('#282828')!;
+    res.barSeparatorColor = Color.fromJson('#000000')!;
+    res.barNumberColor = Color.fromJson('#333333')!;
   }
 }
 
@@ -370,6 +370,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
+  const trackPickerRef = useRef<HTMLElement>(null);
+  const trackPickerButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const soundFontInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
@@ -453,6 +455,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const [showFretboard, setShowFretboard] = useState<boolean>(initialFretboard);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [activePopover, setActivePopover] = useState<PopoverType>(null);
+
+  useEffect(() => {
+    if (activePopover === 'tracks') trackPickerRef.current?.focus();
+  }, [activePopover]);
 
   // Share menu / embed dialog
   const [shareDialogOpen, setShareDialogOpen] = useState<boolean>(false);
@@ -720,6 +726,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         : alphaTab.LayoutMode.Page;
     applyStaveProfile(settings, initialStaveProfile);
     settings.display.scale = DEFAULT_ZOOM;
+    const engraving = settings.display.resources.engravingSettings;
+    engraving.staffLineThickness = 1.5;
+    engraving.thinBarlineThickness = 1.75;
+    engraving.legerLineThickness = 1.7;
+    engraving.stemThickness = 1.25;
     applySheetColors(settings, darkSheet);
     hideScoreMetadata(settings);
 
@@ -1385,15 +1396,6 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   };
 
   // Track selection & mixer handlers
-  const handleSelectSingleTrack = (trackIndex: number) => {
-    if (!apiRef.current || !score) return;
-    const target = score.tracks[trackIndex];
-    if (!target) return;
-    setSelectedTrackIndexes([trackIndex]);
-    setActiveFretNotes([]);
-    apiRef.current.renderTracks([target]);
-  };
-
   const handleToggleTrackVisibility = (trackIndex: number) => {
     if (!apiRef.current || !score) return;
     const exists = selectedTrackIndexes.includes(trackIndex);
@@ -1415,6 +1417,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     setSelectedTrackIndexes(all);
     setActiveFretNotes([]);
     apiRef.current.renderTracks(score.tracks);
+  };
+
+  const closeTrackPicker = () => {
+    setActivePopover(null);
+    trackPickerButtonRef.current?.focus();
   };
 
   const handleToggleTrackMute = (track: alphaTab.model.Track) => {
@@ -1927,13 +1934,13 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             if (activePopover) setActivePopover(null);
           }}
           className={`relative flex-1 min-w-0 h-full overflow-auto score-scroll ${
-            darkSheet ? 'bg-[#043240] at-surface-dark' : 'bg-white'
+            darkSheet ? 'bg-[#171717] at-surface-dark' : 'bg-white'
           }`}
         >
           {isLoadingScore && (
             <div
               className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 ${
-                darkSheet ? 'bg-[#043240]/80' : 'bg-white/85'
+                darkSheet ? 'bg-[#171717]/80' : 'bg-white/85'
               } backdrop-blur-[1px]`}
             >
               <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
@@ -2005,15 +2012,25 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       }`}>
         {activePopover === 'tracks' && score && (
           <section
+            ref={trackPickerRef}
             id="tabslice-track-picker"
-            aria-label="Sichtbare Spuren"
+            aria-labelledby="tabslice-track-picker-title"
+            tabIndex={-1}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape') return;
+              e.stopPropagation();
+              closeTrackPicker();
+            }}
             className="absolute bottom-full right-2 mb-2 w-72 max-w-[calc(100%-1rem)] max-h-[72dvh] flex flex-col bg-[#043240] border border-white/15 rounded-xl shadow-lg z-30"
           >
             <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10">
-              <h2 className="text-sm font-semibold">Sichtbare Spuren</h2>
+              <div>
+                <h2 id="tabslice-track-picker-title" className="text-sm font-semibold">Spuren</h2>
+                <p className="text-[11px] text-zinc-300">Markierte Spuren erscheinen in der Partitur.</p>
+              </div>
               <button
                 type="button"
-                onClick={() => setActivePopover(null)}
+                onClick={closeTrackPicker}
                 className="p-1 text-zinc-300 hover:text-white rounded"
                 aria-label="Spurauswahl schließen"
               >
@@ -2025,7 +2042,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 const name = getTrackName(track);
                 const isVisible = selectedTrackIndexes.includes(track.index);
                 return (
-                  <div key={track.index} className={`flex items-center gap-2 rounded-md px-2 ${
+                  <label key={track.index} className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 has-disabled:cursor-default ${
                     isVisible ? 'bg-white/10 text-blue-200' : 'hover:bg-white/5'
                   }`}>
                     <input
@@ -2033,21 +2050,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                       checked={isVisible}
                       disabled={isVisible && selectedTrackIndexes.length === 1}
                       onChange={() => handleToggleTrackVisibility(track.index)}
-                      className="accent-blue-400 shrink-0"
-                      aria-label={`${name} anzeigen`}
+                      className="h-4 w-4 accent-blue-400 shrink-0"
                     />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleSelectSingleTrack(track.index);
-                        setActivePopover(null);
-                      }}
-                      className="flex-1 min-w-0 py-2 truncate text-left text-xs font-medium"
-                      title={`Nur ${name} anzeigen`}
-                    >
-                      {name}
-                    </button>
-                  </div>
+                    <span className="min-w-0 truncate text-xs font-medium" title={name}>{name}</span>
+                  </label>
                 );
               })}
             </div>
@@ -3163,17 +3169,19 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           <div className="flex items-center justify-end min-w-0 gap-0.5 sm:gap-1">
             {primaryTrack && (
               <button
+                ref={trackPickerButtonRef}
                 type="button"
                 onClick={() => setActivePopover((prev) => (prev === 'tracks' ? null : 'tracks'))}
                 className={`mr-auto sm:mr-1 min-w-0 flex items-center gap-1.5 h-9 px-2 rounded-lg text-xs font-medium border border-white/15 ${
                   activePopover === 'tracks' ? 'bg-white/15' : 'hover:bg-white/10'
                 }`}
-                title={`Partitur: ${visibleTrackLabel}`}
-                aria-label={`Sichtbare Spuren: ${visibleTrackLabel}`}
+                title={`Spuren: ${visibleTrackLabel}`}
+                aria-label={`Spuren: ${visibleTrackLabel}`}
                   aria-expanded={activePopover === 'tracks'}
                   aria-controls={activePopover === 'tracks' ? 'tabslice-track-picker' : undefined}
               >
                 <Layers className="w-4 h-4 shrink-0 text-blue-300" />
+                <span className="hidden sm:inline text-blue-200">Spuren:</span>
                 <span className="truncate max-w-48">{visibleTrackLabel}</span>
                 <ChevronDown className="w-3 h-3 shrink-0 text-zinc-400" />
               </button>
