@@ -32,7 +32,7 @@ import {
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {DEMO_SCORES} from '../data/demoScores';
 import {AudioSyncPoint, extractAudioSyncPoints, synthTimeToAudioTime} from '../lib/audioSync';
-import {disableIosPlaybackAudio, enableIosPlaybackAudio, isIosLike} from '../lib/iosAudio';
+import {disableIosPlaybackAudio, isIosLike, preparePlaybackAudio} from '../lib/iosAudio';
 import {MidiReloadCoordinator} from '../lib/midiReload';
 import {readPlayerPreferences, rememberPlayerPreferences, type ScrollMode} from '../lib/playerPreferences';
 import {
@@ -388,6 +388,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   });
   const [embeddedSyncPointCount, setEmbeddedSyncPointCount] = useState<number>(0);
   const audioSyncPointsRef = useRef<AudioSyncPoint[]>([]);
+  const failedAudioUrlRef = useRef<string | null>(null);
+  const [backingAudioError, setBackingAudioError] = useState<string | null>(null);
+  const pendingPlaybackRef = useRef<AbortController | null>(null);
+  const [isPreparingPlayback, setIsPreparingPlayback] = useState(false);
 
   // SoundFont & playback state
   const [preferences] = useState(readPlayerPreferences);
@@ -537,15 +541,27 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     if (typeof audioAny.webkitPreservesPitch === 'boolean') audioAny.webkitPreservesPitch = true;
   }, [audioTrack.url, audioTrack.volume, audioTrack.muted, masterVolume, isMasterMuted, speed]);
 
+  const cancelPlaybackPreparation = useCallback(() => {
+    pendingPlaybackRef.current?.abort();
+  }, []);
+
   // Revoke previous Blob URLs when audioTrack changes or component unmounts
   useEffect(() => {
     const currentUrl = audioTrack.url;
+    setBackingAudioError(null);
     return () => {
+      pendingPlaybackRef.current?.abort();
       if (currentUrl && currentUrl.startsWith('blob:')) {
         URL.revokeObjectURL(currentUrl);
       }
     };
   }, [audioTrack.url]);
+
+  const prepareAudioFromGesture = useCallback(() => {
+    failedAudioUrlRef.current = null;
+    setBackingAudioError(null);
+    preparePlaybackAudio(audioElRef.current);
+  }, []);
 
   const syncAudioTrackToTime = useCallback(
     (timeMs: number, shouldPlay: boolean, songEndMs: number, isSeek = false) => {
@@ -557,30 +573,104 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       // timeline to the audio file. Custom audio tracks play 1:1.
       let audioTimeMs = timeMs;
       if (track.source === 'embedded' && audioSyncPointsRef.current.length > 0) {
+        const playbackSpeed = apiRef.current?.playbackSpeed ?? speedRef.current;
         audioTimeMs = synthTimeToAudioTime(timeMs, audioSyncPointsRef.current, {
-          speed: speedRef.current,
-          songEndTime: songEndMs * speedRef.current,
+          speed: playbackSpeed,
+          songEndTime: songEndMs * playbackSpeed,
           audioDuration: Number.isFinite(audio.duration) ? audio.duration * 1000 : 0,
         });
       }
 
       const targetSec = Math.max(0, (audioTimeMs + track.offsetMs) / 1000);
       const drift = Math.abs(audio.currentTime - targetSec);
-      if (isSeek ? drift > 0.001 : !audio.seeking && drift > 0.14) {
+      // Avoid interrupting an in-flight seek or stalled buffer with drift corrections.
+      const canCorrectDrift = !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+      if (isSeek ? drift > 0.001 : canCorrectDrift && drift > 0.14) {
         try {
           audio.currentTime = targetSec;
         } catch {
           // Ignore seek before metadata loaded
         }
       }
-      if (shouldPlay && audio.paused) {
-        audio.play().catch(() => {});
+      if (shouldPlay && audio.paused && track.url !== failedAudioUrlRef.current) {
+        void audio.play().catch((error: DOMException) => {
+          if (error.name === 'AbortError' || audioElRef.current !== audio || audioTrackRef.current.url !== track.url) {
+            return;
+          }
+          failedAudioUrlRef.current = track.url;
+          setBackingAudioError(error.name === 'NotAllowedError'
+            ? 'Der Browser hat die Begleitspur blockiert. Bitte pausiere und tippe erneut auf Abspielen.'
+            : 'Die Begleitspur konnte nicht abgespielt werden.');
+        });
       } else if (!shouldPlay && !audio.paused) {
         audio.pause();
       }
     },
     [],
   );
+
+  const positionBackingAudio = useCallback(() => {
+    const position = apiRef.current?.player?.currentPosition;
+    if (position) {
+      syncAudioTrackToTime(position.currentTime, false, position.endTime, true);
+    }
+  }, [syncAudioTrackToTime]);
+
+  const startPlayback = useCallback((api: alphaTab.AlphaTabApi) => {
+    const play = () => {
+      if (midiReloadRef.current?.isReloading) {
+        midiReloadRef.current.resumeOnLoad();
+      } else {
+        api.play();
+      }
+    };
+
+    cancelPlaybackPreparation();
+    const audio = audioElRef.current;
+    if (!audio || api.playerState === 1) {
+      play();
+      return;
+    }
+
+    positionBackingAudio();
+    const isBuffered = () => !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
+    if (isBuffered()) {
+      play();
+      return;
+    }
+
+    // Keep Web Audio available when starting the synth after the media events.
+    api.player?.output.activate();
+    const pending = new AbortController();
+    const {signal} = pending;
+    pendingPlaybackRef.current = pending;
+    setIsPreparingPlayback(true);
+
+    const onReady = () => {
+      if (audioElRef.current !== audio || apiRef.current !== api) {
+        pending.abort();
+      } else if (isBuffered()) {
+        pending.abort();
+        play();
+      }
+    };
+    const onError = () => {
+      pending.abort();
+      setBackingAudioError('Die Begleitspur ist noch nicht spielbereit. Bitte tippe erneut auf Abspielen.');
+    };
+    const timeout = window.setTimeout(onError, 10000);
+    signal.addEventListener('abort', () => {
+      window.clearTimeout(timeout);
+      if (pendingPlaybackRef.current === pending) {
+        pendingPlaybackRef.current = null;
+        setIsPreparingPlayback(false);
+      }
+    }, {once: true});
+    audio.addEventListener('seeked', onReady, {signal});
+    audio.addEventListener('canplay', onReady, {signal});
+    audio.addEventListener('error', onError, {signal});
+    if (audio.error) onError();
+  }, [cancelPlaybackPreparation, positionBackingAudio]);
 
   const syncSynthLoopAndCountIn = useCallback((loopEnabled: boolean, mode: CountInMode) => {
     const api = apiRef.current;
@@ -605,6 +695,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     (file: File) => {
       const api = apiRef.current;
       if (!api) return;
+      cancelPlaybackPreparation();
       clearPendingRepeatRestart();
       midiReloadRef.current?.cancel();
       audioElRef.current?.pause();
@@ -649,7 +740,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       };
       reader.readAsArrayBuffer(file);
     },
-    [clearPendingRepeatRestart],
+    [cancelPlaybackPreparation, clearPendingRepeatRestart],
   );
 
   // Load remote file URL (/api/slices/:id/file or ?file=...)
@@ -657,6 +748,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     async (url: string, fileNameHint?: string, extHint?: string, startTracks: number[] = []) => {
       const api = apiRef.current;
       if (!api) return;
+      cancelPlaybackPreparation();
       clearPendingRepeatRestart();
       midiReloadRef.current?.cancel();
       audioElRef.current?.pause();
@@ -694,7 +786,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         );
       }
     },
-    [clearPendingRepeatRestart],
+    [cancelPlaybackPreparation, clearPendingRepeatRestart],
   );
 
   // Initialize alphaTab API once on mount
@@ -905,7 +997,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           const range = playbackRangeRef.current;
           apiRef.current.countInVolume = 1;
           apiRef.current.tickPosition = range ? range.startTick : 0;
-          apiRef.current.play();
+          startPlayback(apiRef.current);
         }, 70);
       }
     });
@@ -1038,7 +1130,12 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       } else if (msg.type === 'tabslice:loadUrl' && typeof msg.url === 'string') {
         loadRemoteUrl(msg.url);
       } else if (msg.type === 'tabslice:playPause') {
-        api.playPause();
+        if (pendingPlaybackRef.current || api.playerState === 1) {
+          cancelPlaybackPreparation();
+          api.pause();
+        } else {
+          startPlayback(api);
+        }
       } else if (msg.type === 'tabslice:setSpeed' && typeof msg.speed === 'number') {
         const clamped = Math.min(2.5, Math.max(0.2, msg.speed));
         api.playbackSpeed = clamped;
@@ -1048,7 +1145,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [loadRemoteUrl]);
+  }, [cancelPlaybackPreparation, loadRemoteUrl, startPlayback]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -1072,6 +1169,24 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     [baseTempo, handleSpeedChange],
   );
 
+  const handlePlayPause = useCallback(() => {
+    const api = apiRef.current;
+    if (!api || !isPlayerReady) return;
+    if (pendingPlaybackRef.current || api.playerState === 1) {
+      manualStopRef.current = true;
+      cancelPlaybackPreparation();
+      clearPendingRepeatRestart();
+      midiReloadRef.current?.cancelResume();
+      audioElRef.current?.pause();
+      api.pause();
+    } else {
+      manualStopRef.current = false;
+      prepareAudioFromGesture();
+      api.countInVolume = countInMode === 'off' ? 0 : 1;
+      startPlayback(api);
+    }
+  }, [cancelPlaybackPreparation, clearPendingRepeatRestart, countInMode, isPlayerReady, prepareAudioFromGesture, startPlayback]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1091,23 +1206,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
       if (e.code === 'Space' && !target?.closest('button, a')) {
         e.preventDefault();
-        if (isPlayerReady) {
-          if (isPlaying) {
-            manualStopRef.current = true;
-            clearPendingRepeatRestart();
-            midiReloadRef.current?.cancelResume();
-            audioElRef.current?.pause();
-            api.pause();
-          } else {
-            manualStopRef.current = false;
-            enableIosPlaybackAudio(audioElRef.current);
-            if (midiReloadRef.current?.isReloading) {
-              midiReloadRef.current.resumeOnLoad();
-            } else {
-              api.play();
-            }
-          }
-        }
+        handlePlayPause();
       } else if (e.key === 'Escape') {
         if (shareDialogOpen) {
           setShareDialogOpen(false);
@@ -1142,50 +1241,24 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    isPlayerReady,
-    isPlaying,
+    handlePlayPause,
     metronomeVolume,
     activePopover,
     shareDialogOpen,
     playbackRange,
     effectiveBpm,
     handleBpmChange,
-    clearPendingRepeatRestart,
   ]);
-
-  // Playback handlers
-  const handlePlayPause = () => {
-    const api = apiRef.current;
-    if (!api || !isPlayerReady) return;
-    if (isPlaying) {
-      manualStopRef.current = true;
-      clearPendingRepeatRestart();
-      midiReloadRef.current?.cancelResume();
-      audioElRef.current?.pause();
-      api.pause();
-    } else {
-      manualStopRef.current = false;
-      enableIosPlaybackAudio(audioElRef.current);
-      if (midiReloadRef.current?.isReloading) {
-        midiReloadRef.current.resumeOnLoad();
-        return;
-      }
-      api.countInVolume = countInMode === 'off' ? 0 : 1;
-      api.play();
-    }
-  };
 
   const handleStop = () => {
     manualStopRef.current = true;
+    cancelPlaybackPreparation();
     clearPendingRepeatRestart();
     if (midiReloadRef.current?.isReloading) {
       midiReloadRef.current.cancelResume();
       midiReloadRef.current.request({tick: 0, resumePlayback: false});
     }
-    if (audioElRef.current) {
-      audioElRef.current.pause();
-      audioElRef.current.currentTime = 0;
-    }
+    audioElRef.current?.pause();
     if (!apiRef.current) return;
     apiRef.current.stop();
     setActiveFretNotes([]);
@@ -1217,7 +1290,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const handleStartTempoTrainer = () => {
     const api = apiRef.current;
     if (!api || !isPlayerReady) return;
-    enableIosPlaybackAudio(audioElRef.current);
+    prepareAudioFromGesture();
     clearPendingRepeatRestart();
     manualStopRef.current = false;
 
@@ -1234,7 +1307,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     api.countInVolume = 1;
     api.isLooping = effectiveMode !== 'always';
     api.tickPosition = playbackRange ? playbackRange.startTick : 0;
-    api.play();
+    startPlayback(api);
   };
 
   const handleResetTempoTrainer = () => {
@@ -1838,7 +1911,9 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       }`}
     >
       {/* Hidden synchronized HTMLAudioElement for Audio-Spur / Backing Track */}
-      {audioTrack.url && <audio ref={audioElRef} src={audioTrack.url} preload="auto" />}
+      {audioTrack.url && (
+        <audio ref={audioElRef} src={audioTrack.url} preload="auto" onLoadedMetadata={positionBackingAudio} />
+      )}
 
       {/* Hidden File Inputs */}
       <input
@@ -1893,12 +1968,12 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       )}
 
       {/* Error Banner */}
-      {errorBanner && (
+      {(errorBanner || backingAudioError) && (
         <div className="flex items-center justify-between gap-3 px-4 py-2 bg-red-50 border-b border-red-200 text-xs text-red-800 shrink-0">
-          <span className="truncate">{errorBanner}</span>
+          <span>{errorBanner ?? backingAudioError}</span>
           <button
             type="button"
-            onClick={() => setErrorBanner(null)}
+            onClick={() => errorBanner ? setErrorBanner(null) : setBackingAudioError(null)}
             className="p-1 text-red-600 hover:text-red-900 rounded"
             aria-label="Fehlermeldung schließen"
           >
@@ -3087,14 +3162,16 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               }`}
               title={
                 isPlayerReady
-                  ? isPlaying
-                    ? 'Pause (Leertaste)'
-                    : 'Abspielen (Leertaste)'
+                  ? isPreparingPlayback
+                    ? 'Begleitspur lädt …'
+                    : isPlaying ? 'Pause (Leertaste)' : 'Abspielen (Leertaste)'
                   : `SoundFont lädt (${soundFontProgress}%)`
               }
-              aria-label={isPlaying ? 'Pause' : 'Abspielen'}
+              aria-label={isPreparingPlayback ? 'Wiedergabestart abbrechen' : isPlaying ? 'Pause' : 'Abspielen'}
             >
-              {isPlaying ? (
+              {isPreparingPlayback ? (
+                <span className="w-4 h-4 rounded-full border-2 border-current border-r-transparent animate-spin" aria-hidden="true" />
+              ) : isPlaying ? (
                 <Pause className="w-4 h-4 fill-current" />
               ) : (
                 <Play className="w-4 h-4 fill-current ml-0.5" />

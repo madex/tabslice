@@ -11,7 +11,7 @@
  * the playback category by keeping a silent <audio> element playing, which is
  * the long-standing workaround for this WebKit behaviour.
  *
- * Call `enableIosPlaybackAudio()` from a user gesture (tap/click/keydown)
+ * Call `preparePlaybackAudio()` from a user gesture (tap/click/keydown)
  * before starting playback.
  */
 
@@ -28,9 +28,7 @@ export function isIosLike(): boolean {
   return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
 }
 
-export function enableIosPlaybackAudio(backingAudio?: HTMLAudioElement | null): void {
-  if (!isIosLike()) return;
-
+export function preparePlaybackAudio(backingAudio: HTMLAudioElement | null): void {
   if (backingAudio?.paused) {
     // WebKit grants playback permission to this element on a trusted gesture.
     // Pause immediately so the score can start it in sync after the count-in.
@@ -39,6 +37,8 @@ export function enableIosPlaybackAudio(backingAudio?: HTMLAudioElement | null): 
     });
     backingAudio.pause();
   }
+
+  if (!isIosLike()) return;
 
   const session = (navigator as Navigator & {audioSession?: AudioSessionLike}).audioSession;
   if (session) {
