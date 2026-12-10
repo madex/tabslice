@@ -531,7 +531,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     if (!audio) return;
     const effectiveMaster = isMasterMuted ? 0 : masterVolume;
     audio.volume = Math.max(0, Math.min(1, audioTrack.volume * effectiveMaster));
-    audio.muted = audioTrack.muted || isMasterMuted;
+    audio.muted = Boolean(pendingPlaybackRef.current) || audioTrack.muted || isMasterMuted;
     audio.playbackRate = Math.min(2, Math.max(0.25, speed));
     const audioAny = audio as HTMLAudioElement & {
       preservesPitch?: boolean;
@@ -560,7 +560,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const prepareAudioFromGesture = useCallback(() => {
     failedAudioUrlRef.current = null;
     setBackingAudioError(null);
-    preparePlaybackAudio(audioElRef.current);
+    // On iOS, startPlayback keeps the media playing (muted) until it has decoded.
+    preparePlaybackAudio(isIosLike() ? null : audioElRef.current);
   }, []);
 
   const syncAudioTrackToTime = useCallback(
@@ -602,7 +603,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             ? 'Der Browser hat die Begleitspur blockiert. Bitte pausiere und tippe erneut auf Abspielen.'
             : 'Die Begleitspur konnte nicht abgespielt werden.');
         });
-      } else if (!shouldPlay && !audio.paused) {
+      } else if (!shouldPlay && !audio.paused && !pendingPlaybackRef.current) {
         audio.pause();
       }
     },
@@ -610,6 +611,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   );
 
   const positionBackingAudio = useCallback(() => {
+    if (!isIosLike()) return;
     const position = apiRef.current?.player?.currentPosition;
     if (position) {
       syncAudioTrackToTime(position.currentTime, false, position.endTime, true);
@@ -627,14 +629,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
     cancelPlaybackPreparation();
     const audio = audioElRef.current;
-    if (!audio || api.playerState === 1) {
-      play();
-      return;
-    }
-
-    positionBackingAudio();
-    const isBuffered = () => !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
-    if (isBuffered()) {
+    if (!audio || !isIosLike() || api.playerState === 1) {
       play();
       return;
     }
@@ -645,22 +640,28 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     const {signal} = pending;
     pendingPlaybackRef.current = pending;
     setIsPreparingPlayback(true);
+    let started = false;
+    const playbackErrorMessage = 'Die Begleitspur konnte nicht abgespielt werden.';
 
     const onReady = () => {
       if (audioElRef.current !== audio || apiRef.current !== api) {
         pending.abort();
-      } else if (isBuffered()) {
+      } else if (started && !audio.seeking) {
         pending.abort();
         play();
       }
     };
-    const onError = () => {
+    const onError = (message: string) => {
       pending.abort();
-      setBackingAudioError('Die Begleitspur ist noch nicht spielbereit. Bitte tippe erneut auf Abspielen.');
+      setBackingAudioError(message);
     };
-    const timeout = window.setTimeout(onError, 10000);
+    const timeout = window.setTimeout(() => {
+      onError('Die Begleitspur konnte nicht rechtzeitig geladen werden. Bitte tippe erneut auf Abspielen.');
+    }, 10000);
     signal.addEventListener('abort', () => {
       window.clearTimeout(timeout);
+      audio.pause();
+      audio.muted = audioTrackRef.current.muted || isMasterMutedRef.current;
       if (pendingPlaybackRef.current === pending) {
         pendingPlaybackRef.current = null;
         setIsPreparingPlayback(false);
@@ -668,8 +669,21 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     }, {once: true});
     audio.addEventListener('seeked', onReady, {signal});
     audio.addEventListener('canplay', onReady, {signal});
-    audio.addEventListener('error', onError, {signal});
-    if (audio.error) onError();
+    audio.addEventListener('error', () => onError(playbackErrorMessage), {signal});
+    audio.muted = true;
+    positionBackingAudio();
+    // Pausing immediately can leave WebKit waiting for a buffer it will only
+    // fill during playback. Keep playing silently while the initial seek settles.
+    void audio.play().then(() => {
+      if (signal.aborted) return;
+      started = true;
+      onReady();
+    }, (error: DOMException) => {
+      if (signal.aborted) return;
+      onError(error.name === 'NotAllowedError'
+        ? 'Der Browser hat die Begleitspur blockiert. Bitte tippe erneut auf Abspielen.'
+        : playbackErrorMessage);
+    });
   }, [cancelPlaybackPreparation, positionBackingAudio]);
 
   const syncSynthLoopAndCountIn = useCallback((loopEnabled: boolean, mode: CountInMode) => {
