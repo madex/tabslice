@@ -137,12 +137,14 @@ export async function deleteSliceById(id: string): Promise<void> {
 export type SoundFontPresetId = 'generaluser' | 'fluidr3' | 'musescore' | 'sonivox';
 export type CountInModeParam = 'off' | 'first' | 'always';
 export type StaveModeParam = 'default' | 'scoretab' | 'tab' | 'score';
+export const DEFAULT_EMBED_HEIGHT = 420;
 
 export interface EmbedUrlOptions {
   width?: string;
   height?: string;
   layout?: 'page' | 'horizontal';
   stave?: StaveModeParam;
+  tracks?: number[]; // One-based positions in the score file.
   showHeader?: boolean;
   metronome?: boolean;
   countIn?: CountInModeParam;
@@ -159,6 +161,7 @@ export function buildSliceEmbedUrl(sliceId: string, options?: EmbedUrlOptions): 
   if (options?.showHeader === false) params.set('header', '0');
   if (options?.layout === 'horizontal') params.set('layout', 'horizontal');
   if (options?.stave && options.stave !== 'default') params.set('stave', options.stave);
+  if (options?.tracks?.length) params.set('track', options.tracks.join(','));
   if (options?.metronome) params.set('metronome', '1');
   if (options?.countIn && options.countIn !== 'first') params.set('countin', options.countIn);
   if (options?.loop) params.set('loop', '1');
@@ -167,7 +170,7 @@ export function buildSliceEmbedUrl(sliceId: string, options?: EmbedUrlOptions): 
   if (options?.soundFont && options.soundFont !== 'generaluser') {
     params.set('sf', options.soundFont);
   }
-  if (options?.dark) params.set('dark', '1');
+  if (options?.dark !== undefined) params.set('dark', options.dark ? '1' : '0');
   const qs = params.toString();
   return qs ? `${base}?${qs}` : base;
 }
@@ -179,8 +182,8 @@ export function buildSliceShareUrl(sliceId: string): string {
 export function buildSliceIframeCode(sliceId: string, options?: EmbedUrlOptions): string {
   const url = buildSliceEmbedUrl(sliceId, options);
   const w = options?.width || '100%';
-  const h = options?.height || '500';
-  return `<iframe src="${url}" width="${w}" height="${h}" frameborder="0" allowfullscreen=""></iframe>`;
+  const h = options?.height || DEFAULT_EMBED_HEIGHT;
+  return `<iframe class="tabslice-embed" src="${url}" width="${w}" height="${h}" frameborder="0" allowfullscreen=""></iframe>`;
 }
 
 export function formatBytes(bytes: number): string {

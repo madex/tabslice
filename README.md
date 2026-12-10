@@ -33,7 +33,7 @@ Spuren, Takte) und im Browser gerendert und abgespielt.
 
 - **Formate:** `.gp`, `.gp3`–`.gp8`, `.gpx`, MusicXML (`.xml`, `.musicxml`, `.mxl`),
   Capella (`.cap`) und alphaTex (`.tex`).
-- **Player:** Noten/TAB, horizontale oder Seitenansicht, Spur-Solo/Mute, Lautstärke,
+- **Player:** Noten/TAB (Startzoom: 80 %), horizontale oder Seitenansicht, Spur-Solo/Mute, Lautstärke,
   Tempo-Regler (25–200 %), Metronom, Einzähler, A-B-Loop, Live-Griffbrett.
 - **Backing-Audio:** Eingebettete GP7/8-Audio-Spuren werden über die in der Datei
   gespeicherten Sync-Punkte (inkl. Frame-Padding) an der Partitur ausgerichtet.
@@ -44,7 +44,7 @@ Spuren, Takte) und im Browser gerendert und abgespielt.
   - Datei per FTP/SFTP in `scores/` legen (Drop-Ordner).
 - **Öffentliche UUID-Links:** `/slices/<uuid>` und `/slices/<uuid>/embed/` – ohne Login.
 - **Admin-Bereich:** Bibliothek, Upload, Bearbeiten und Löschen nur nach Anmeldung.
-- **Embed-Parameter:** `header`, `layout`, `stave`, `fretboard`, `metronome`, `countin`,
+- **Embed-Parameter:** `header`, `layout`, `stave`, `track`, `fretboard`, `metronome`, `countin`,
   `loop`, `speed`, `sf`, `dark`.
 - **Keine Datenbank:** Index und Dateien liegen im Dateisystem, damit einfach zu sichern
   und zu deployen.
@@ -108,6 +108,29 @@ funktioniert deshalb ohne Zusatz-Setup.
 > (`file://` ist eine undurchsichtige Origin, `*` deckt nur Netzwerk-Schemata ab), und
 > relative URLs wie `/slices/…` haben ohne Server kein Ziel. Immer über
 > `http://localhost:3000/...` testen.
+
+### In Andys Bass Camp einbetten
+
+Im **Forum-Code** die Partitur und die gewünschte Startspur wählen. Der generierte
+Iframe ist wie der Player in „Warm-Up: Joggen – Sprinten“ standardmäßig
+420 px hoch und blendet den Titel mit `header=0` aus, da die Lektion schon eine
+Überschrift hat. `track=2` zeigt beim Öffnen die zweite Spur der Datei;
+`track=2,3` zeigt beide. Ohne gültige Angabe startet der Player mit der ersten Spur.
+Die sichtbare Auswahl lässt sich im Player jederzeit ändern; der Mixer regelt
+unabhängig davon, welche Spuren zu hören sind.
+
+Mit **Ansicht → Farbschema → Automatisch** übernimmt der Player den
+Hell-/Dunkelmodus der Bass-Camp-Lektion. Die Community setzt das dafür nötige
+`color-scheme` bereits auf der Seite. Bei anderen Websites mit eigener
+Hell-/Dunkel-Umschaltung lässt sich das Schema bei Bedarf explizit vererben:
+
+```css
+iframe.tabslice-embed { color-scheme: light; }
+html.dark iframe.tabslice-embed { color-scheme: dark; }
+```
+
+Der generierte Iframe-Code enthält die Klasse `tabslice-embed`. `dark=0`
+und `dark=1` setzen bei Bedarf fest Hell bzw. Dunkel.
 
 ---
 

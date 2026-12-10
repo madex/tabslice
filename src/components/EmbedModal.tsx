@@ -2,6 +2,7 @@ import {Check, Code2, Copy, Link2, X} from 'lucide-react';
 import React, {useEffect, useMemo, useState} from 'react';
 import {
   CountInModeParam,
+  DEFAULT_EMBED_HEIGHT,
   EmbedUrlOptions,
   SliceRecord,
   SoundFontPresetId,
@@ -32,12 +33,13 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
 
   // All iframe URL parameters configurable cleanly here
   const [width, setWidth] = useState('100%');
-  const [height, setHeight] = useState('500');
+  const [height, setHeight] = useState(String(DEFAULT_EMBED_HEIGHT));
   const [layout, setLayout] = useState<'page' | 'horizontal'>(
     activeSlice?.defaultLayout || 'page',
   );
   const [stave, setStave] = useState<StaveModeParam>('default');
-  const [showHeader, setShowHeader] = useState<boolean>(true);
+  const [startTrack, setStartTrack] = useState(0);
+  const [showHeader, setShowHeader] = useState<boolean>(false);
   const [metronome, setMetronome] = useState<boolean>(false);
   const [countIn, setCountIn] = useState<CountInModeParam>('first');
   const [loop, setLoop] = useState<boolean>(false);
@@ -49,14 +51,16 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
-    if (isOpen && activeSlice) {
+    if (!isOpen) return;
+    if (activeSlice) {
       setSelectedSliceId(activeSlice.id);
+      setStartTrack(0);
       setLayout(activeSlice.defaultLayout);
       setShowFretboard(activeSlice.showFretboard);
-    } else if (isOpen && !selectedSliceId && slices.length > 0) {
-      setSelectedSliceId(slices[0].id);
+    } else {
+      setSelectedSliceId((previous) => previous || slices[0]?.id || '');
     }
-  }, [isOpen, activeSlice, slices, selectedSliceId]);
+  }, [isOpen, activeSlice, slices]);
 
   const currentSlice = useMemo(
     () => slices.find((s) => s.id === selectedSliceId) || activeSlice || slices[0] || null,
@@ -66,9 +70,12 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
   const embedOptions: EmbedUrlOptions = useMemo(
     () => ({
       width: width || '100%',
-      height: height || '500',
+      height: height || String(DEFAULT_EMBED_HEIGHT),
       layout,
       stave,
+      tracks: startTrack > 0 && startTrack <= (currentSlice?.trackCount ?? 0)
+        ? [startTrack]
+        : undefined,
       showHeader,
       metronome,
       countIn,
@@ -77,7 +84,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
       speed: speedPct,
       soundFont,
     }),
-    [width, height, layout, stave, showHeader, metronome, countIn, loop, showFretboard, speedPct, soundFont],
+    [width, height, layout, stave, startTrack, currentSlice, showHeader, metronome, countIn, loop, showFretboard, speedPct, soundFont],
   );
 
   const sliceEmbedUrl = useMemo(() => {
@@ -120,7 +127,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
     if (speedPct !== 100) params.set('speed', String(speedPct));
     if (soundFont !== 'generaluser') params.set('sf', soundFont);
     const url = `${window.location.origin}/?${params.toString()}`;
-    return `<iframe src="${url}" width="${width || '100%'}" height="${height || '500'}" frameborder="0" allowfullscreen=""></iframe>`;
+    return `<iframe class="tabslice-embed" src="${url}" width="${width || '100%'}" height="${height || DEFAULT_EMBED_HEIGHT}" frameborder="0" allowfullscreen=""></iframe>`;
   }, [externalUrl, width, height, showHeader, layout, stave, metronome, countIn, loop, showFretboard, speedPct, soundFont]);
 
   if (!isOpen) return null;
@@ -176,13 +183,16 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
               </label>
               <select
                 value={selectedSliceId}
-                onChange={(e) => setSelectedSliceId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedSliceId(e.target.value);
+                    setStartTrack(0);
+                  }}
                 className="w-full px-3 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-900 focus:outline-none focus:border-blue-600"
               >
                 {slices.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.title}
-                    {s.artist ? ` – ${s.artist}` : ''} (/slices/{s.id}/embed/)
+                    {s.artist ? ` – ${s.artist}` : ''}
                   </option>
                 ))}
               </select>
@@ -191,6 +201,23 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
 
           {/* Iframe URL Parameters Section */}
           <div className="space-y-3 pb-4 border-b border-zinc-200">
+            {currentSlice && currentSlice.trackCount > 1 && (activeTab === 'iframe' || activeTab === 'bbcode') && (
+              <label className="block text-xs font-medium text-zinc-700">
+                Welche Spur soll beim Öffnen angezeigt werden?
+                <select
+                  value={startTrack <= currentSlice.trackCount ? startTrack : 0}
+                  onChange={(e) => setStartTrack(Number(e.target.value))}
+                  className="mt-1 w-full px-3 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded-lg"
+                >
+                  <option value={0}>Erste Spur (Standard)</option>
+                  {Array.from({length: currentSlice.trackCount}, (_, index) => (
+                    <option key={index} value={index + 1}>
+                      {index + 1}. {currentSlice.trackNames[index]?.trim() || 'Unbenannte Spur'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block text-xs font-medium text-zinc-700 mb-1">Breite</label>

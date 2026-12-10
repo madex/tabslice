@@ -79,7 +79,7 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
 
   if (isPercussion) {
     return (
-      <div className="bg-[#181B20] border-t border-white/10 px-4 py-3 flex items-center justify-between text-xs text-zinc-400">
+      <div className="bg-[#043240] border-t border-white/10 px-4 py-3 flex items-center justify-between text-xs text-zinc-400">
         <span className="font-medium text-zinc-200">{trackName}</span>
         <span>Schlagzeugspur aktiv — wähle eine Gitarren- oder Bassspur für das Live-Griffbrett.</span>
       </div>
@@ -87,7 +87,7 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
   }
 
   return (
-    <div className="bg-[#16181D] border-t border-white/10 select-none overflow-x-auto">
+    <div className="bg-[#043240] border-t border-white/10 select-none overflow-x-auto">
       <div className="min-w-[740px] max-w-[1440px] mx-auto px-3 pt-1.5 pb-1">
         <div className="flex items-center justify-between text-[11px] text-zinc-400 px-1 mb-0.5">
           <div className="flex items-center gap-2 min-w-0">
@@ -250,7 +250,7 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
                   x={22}
                   y={y + 4}
                   textAnchor="middle"
-                  fill={isOpenActive ? '#60A5FA' : '#A1A1AA'}
+                   fill={isOpenActive ? '#93C6D4' : '#A1A1AA'}
                   fontSize={11.5}
                   fontWeight={isOpenActive ? 700 : 500}
                   fontFamily="JetBrains Mono, monospace"
@@ -264,7 +264,7 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
                   y1={y}
                   x2={boardRight}
                   y2={y}
-                  stroke={isOpenActive ? '#60A5FA' : rowIdx >= stringCount - 3 ? '#CBD5E1' : '#E2E8F0'}
+                   stroke={isOpenActive ? '#93C6D4' : rowIdx >= stringCount - 3 ? '#CBD5E1' : '#E2E8F0'}
                   strokeWidth={thickness}
                   opacity={isOpenActive ? 1 : 0.72}
                 />
@@ -276,8 +276,8 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
                       cx={boardLeft - 14}
                       cy={y}
                       r={8.5}
-                      fill="#2563EB"
-                      stroke="#93C5FD"
+                       fill="#0E6079"
+                       stroke="#93C6D4"
                       strokeWidth={1.5}
                     />
                     <text
@@ -318,8 +318,8 @@ export const FretboardVisualizer: React.FC<FretboardVisualizerProps> = ({
                   cx={cx}
                   cy={y}
                   r={r}
-                  fill={note.isDead ? '#52525B' : '#2563EB'}
-                  stroke="#DBEAFE"
+                   fill={note.isDead ? '#52525B' : '#0E6079'}
+                   stroke="#D7ECF2"
                   strokeWidth={1.5}
                 />
                 <text

@@ -9,6 +9,7 @@ import {TabSlicePlayer} from './components/TabSlicePlayer';
 import {DEMO_SCORES} from './data/demoScores';
 import {
   CountInModeParam,
+  DEFAULT_EMBED_HEIGHT,
   SliceRecord,
   SoundFontPresetId,
   StaveModeParam,
@@ -27,13 +28,14 @@ interface RouteConfig {
   showHeader: boolean;
   layout: 'page' | 'horizontal';
   stave: StaveModeParam;
+  tracks: number[];
   fretboard: boolean;
   metronome: boolean;
   countIn: CountInModeParam;
   loop: boolean;
   speed: number;
   soundFont?: SoundFontPresetId;
-  dark: boolean;
+  dark?: boolean;
 }
 
 function parseRouteConfig(): RouteConfig {
@@ -72,10 +74,19 @@ function parseRouteConfig(): RouteConfig {
       ? staveParam
       : 'default';
 
+  const tracks = (params.get('track') ?? '')
+    .split(',')
+    .filter((track) => /^[1-9]\d*$/.test(track))
+    .map(Number)
+    .filter(Number.isSafeInteger);
+
   const fretboard = params.get('fretboard') === '1' || params.get('fretboard') === 'true';
   const metronome = params.get('metronome') === '1' || params.get('metronome') === 'true';
   const loop = params.get('loop') === '1' || params.get('loop') === 'true';
-  const dark = params.get('dark') === '1' || params.get('dark') === 'true';
+  const darkParam = params.get('dark');
+  const dark = darkParam === '1' || darkParam === 'true'
+    ? true
+    : darkParam === '0' || darkParam === 'false' ? false : undefined;
 
   const countInParam = params.get('countin');
   const countIn: CountInModeParam =
@@ -105,6 +116,7 @@ function parseRouteConfig(): RouteConfig {
     showHeader,
     layout,
     stave,
+    tracks,
     fretboard,
     metronome,
     countIn,
@@ -285,7 +297,7 @@ export default function App() {
           <div className="space-y-1.5 max-w-md">
             <p className="text-sm font-semibold text-zinc-900">Slice nicht gefunden</p>
             <p className="text-xs text-zinc-500">
-              Der angeforderte Slice <code className="font-mono">/slices/{routeConfig.routeSliceId}</code> existiert auf diesem Server nicht.
+              Die angeforderte Partitur existiert auf diesem Server nicht.
             </p>
           </div>
         </main>
@@ -310,6 +322,7 @@ export default function App() {
           initialShowHeader={routeConfig.showHeader}
           initialLayout={embedLayout}
           initialStaveProfile={routeConfig.stave}
+          initialTracks={routeConfig.tracks}
           initialFretboard={embedFretboard}
           initialMetronome={routeConfig.metronome}
           initialCountIn={routeConfig.countIn}
@@ -455,17 +468,11 @@ export default function App() {
           }`}
         >
           {embedPreviewMode && (
-            <div className="w-full max-w-[1100px] mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="w-full max-w-[750px] mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-zinc-600 flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-zinc-900">
                   Andy&apos;s Basscamp — Iframe-Vorschau
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
-                  {activeSlice ? `/slices/${activeSlice.id}/embed/` : '/?embed=1'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">width=&quot;100%&quot; height=&quot;500&quot;</span>
               </div>
               <div className="flex items-center gap-4 text-xs">
                 <button
@@ -492,9 +499,10 @@ export default function App() {
           <div
             className={
               embedPreviewMode
-                ? 'w-full max-w-[1100px] h-[500px] shrink-0 rounded-xl border border-zinc-200 shadow-sm overflow-hidden bg-white'
+                ? 'w-full max-w-[750px] shrink-0 rounded-lg border border-[#c3e2ea] shadow-sm overflow-hidden bg-white'
                 : 'flex-1 min-h-0 w-full'
             }
+            style={embedPreviewMode ? {height: DEFAULT_EMBED_HEIGHT} : undefined}
           >
             <TabSlicePlayer
               isEmbedMode={false}
@@ -512,6 +520,7 @@ export default function App() {
               initialShowHeader={routeConfig.showHeader}
               initialLayout={routeConfig.layout}
               initialStaveProfile={routeConfig.stave}
+              initialTracks={routeConfig.tracks}
               initialFretboard={routeConfig.fretboard}
               initialMetronome={routeConfig.metronome}
               initialCountIn={routeConfig.countIn}
