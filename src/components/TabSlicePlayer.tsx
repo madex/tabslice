@@ -1822,7 +1822,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         darkSheet ? 'bg-[#043240] text-zinc-100' : 'bg-white text-[#06475b]'
       } ${
         (isEmbedMode || embedPreviewMode) && !isFullscreen
-          ? 'rounded-xl shadow-md ring-1 ring-black/8'
+          ? 'rounded-xl'
           : ''
       }`}
     >
