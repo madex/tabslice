@@ -12,6 +12,11 @@
     height: 100%;
     font-family: var(--font-sans);
   }
+
+  /* Match the host page so browsers leave the iframe canvas transparent. */
+  html:has(.tabslice-embed-page) {
+    color-scheme: light dark;
+  }
 }
 
 /* Use the community's petrol shades for blue utilities inside the player. */

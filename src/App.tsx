@@ -282,7 +282,7 @@ export default function App() {
   if (routeConfig.embed) {
     if (routeConfig.routeSliceId && isLoadingSlices && !activeSlice) {
       return (
-        <main className="w-screen h-screen flex items-center justify-center bg-white text-zinc-600 text-xs">
+        <main className="tabslice-embed-page w-screen h-screen flex items-center justify-center text-xs [color:light-dark(#52525b,#d4d4d8)]">
           <div className="flex flex-col items-center gap-2.5">
             <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
             <span>Slice wird geladen…</span>
@@ -293,10 +293,10 @@ export default function App() {
 
     if (sliceNotFound) {
       return (
-        <main className="w-screen h-screen flex items-center justify-center bg-white text-zinc-700 p-6 text-center">
+        <main className="tabslice-embed-page w-screen h-screen flex items-center justify-center p-6 text-center [color:light-dark(#52525b,#d4d4d8)]">
           <div className="space-y-1.5 max-w-md">
-            <p className="text-sm font-semibold text-zinc-900">Slice nicht gefunden</p>
-            <p className="text-xs text-zinc-500">
+            <p className="text-sm font-semibold">Slice nicht gefunden</p>
+            <p className="text-xs">
               Die angeforderte Partitur existiert auf diesem Server nicht.
             </p>
           </div>
@@ -313,7 +313,7 @@ export default function App() {
       : activeSlice?.showFretboard || routeConfig.fretboard;
 
     return (
-      <main className="w-screen h-[100dvh] overflow-hidden p-2">
+      <main className="tabslice-embed-page w-screen h-[100dvh] overflow-hidden p-2">
         <TabSlicePlayer
           isEmbedMode
           activeSlice={activeSlice}
