@@ -727,6 +727,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     settings.player.soundFont = getSoundFontUrl(initialSoundFontId);
     settings.player.scrollElement = scrollEl;
     settings.player.scrollMode = SCROLL_MODES[scrollMode];
+    settings.player.scrollOffsetX = -40;
     settings.player.scrollOffsetY = -28;
 
     const api = new alphaTab.AlphaTabApi(mountEl, settings);
@@ -1906,43 +1907,47 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable Score Canvas */}
+      {/* Main Score Canvas: only the score scrolls, attribution stays put */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
         <div
-          ref={viewportRef}
+          className="flex flex-1 min-w-0 flex-col min-h-0"
           onClick={() => {
             if (activePopover) setActivePopover(null);
           }}
-          className={`relative flex-1 min-w-0 h-full overflow-auto score-scroll ${
-            darkSheet ? 'bg-[#171717] at-surface-dark' : 'bg-white'
-          }`}
         >
-          {isLoadingScore && (
-            <div
-              className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 ${
-                darkSheet ? 'bg-[#171717]/80' : 'bg-white/85'
-              } backdrop-blur-[1px]`}
-            >
-              <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-              <p className={`text-xs font-medium ${darkSheet ? 'text-zinc-300' : 'text-zinc-600'}`}>
-                Notenbild &amp; Tabulatur werden gerendert…
-              </p>
-            </div>
-          )}
-
-          {/* alphaTab SVG Mount Element */}
           <div
-            ref={mountRef}
-            className="px-2 pt-2 pb-3 sm:px-4"
-          />
+            ref={viewportRef}
+            className={`relative flex-1 min-h-0 overflow-auto score-scroll ${
+              darkSheet ? 'bg-[#171717] at-surface-dark' : 'bg-white'
+            }`}
+          >
+            {isLoadingScore && (
+              <div
+                className={`absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 ${
+                  darkSheet ? 'bg-[#171717]/80' : 'bg-white/85'
+                } backdrop-blur-[1px]`}
+              >
+                <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                <p className={`text-xs font-medium ${darkSheet ? 'text-zinc-300' : 'text-zinc-600'}`}>
+                  Notenbild &amp; Tabulatur werden gerendert…
+                </p>
+              </div>
+            )}
 
-          {/* Quiet alphaTab / alphaTex & SoundFont Attribution inside sheet scroll area */}
+            {/* alphaTab SVG Mount Element */}
+            <div
+              ref={mountRef}
+              className="px-2 pt-2 pb-3 sm:px-4"
+            />
+          </div>
+
+          {/* Quiet alphaTab / alphaTex & SoundFont Attribution outside the scroll area */}
           {!isLoadingScore && (
             <div
-              className={`px-6 pb-5 pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] border-t ${
+              className={`shrink-0 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] border-t ${
                 darkSheet
-                  ? 'border-white/10 text-zinc-400'
-                  : 'border-[#edf6f9] text-[#447584]'
+                  ? 'border-white/10 bg-[#171717] text-zinc-400'
+                  : 'border-[#edf6f9] bg-white text-[#447584]'
               }`}
             >
               <span>
