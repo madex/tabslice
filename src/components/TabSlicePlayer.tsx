@@ -3025,7 +3025,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleStop}
-              className="w-8 min-[380px]:w-9 h-9 rounded-lg flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+              className="w-8 @min-[26rem]/transport:w-9 h-9 rounded-lg flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
               title="An den Anfang"
               aria-label="An den Anfang"
             >
@@ -3035,7 +3035,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             <button
               type="button"
               onClick={handleToggleLoop}
-              className={`w-8 min-[380px]:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-8 @min-[26rem]/transport:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
                 isLooping
                   ? 'bg-blue-600/25 text-blue-400 hover:bg-blue-600/35'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -3059,13 +3059,13 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               </button>
             )}
 
-            <div className="px-0.5 min-[380px]:px-1 flex items-center gap-1 text-[11px] font-mono tabular-nums text-zinc-300 whitespace-nowrap shrink-0">
+            <div className="hidden @min-[26rem]/transport:flex px-1 items-center gap-1 text-[11px] font-mono tabular-nums text-zinc-300 whitespace-nowrap shrink-0">
               <span>{formatTime(currentTimeMs)}</span>
-              <span className="hidden min-[380px]:inline text-zinc-400">/</span>
-              <span className="hidden min-[380px]:inline text-zinc-400">{formatTime(endTimeMs)}</span>
+              <span className="text-zinc-400">/</span>
+              <span className="text-zinc-400">{formatTime(endTimeMs)}</span>
             </div>
 
-            <div className={`flex h-8 shrink-0 items-center gap-1 rounded-md pr-1 ${
+            <div className={`flex h-8 shrink-0 items-center gap-1 rounded-md @min-[26rem]/transport:pr-1 ${
                 activePopover === 'speed' || trainer.enabled || Math.abs(speed - 1) > 0.01
                   ? 'bg-white/15 text-white'
                   : 'bg-black/25 text-zinc-100'
@@ -3081,30 +3081,32 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                 {trainer.enabled && <TrendingUp className="hidden sm:block w-3.5 h-3.5 text-blue-400" />}
                 {effectiveBpm} BPM
               </button>
-              <button
-                type="button"
-                onClick={() => handleBpmChange(effectiveBpm - 1)}
-                className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"
-                title="1 BPM langsamer"
-                aria-label="1 BPM langsamer"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleBpmChange(effectiveBpm + 1)}
-                className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"
-                title="1 BPM schneller"
-                aria-label="1 BPM schneller"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
+              <div className="hidden @min-[26rem]/transport:flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleBpmChange(effectiveBpm - 1)}
+                  className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"
+                  title="1 BPM langsamer"
+                  aria-label="1 BPM langsamer"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBpmChange(effectiveBpm + 1)}
+                  className="flex h-6 w-6 items-center justify-center rounded-full bg-white/10 hover:bg-white/25"
+                  title="1 BPM schneller"
+                  aria-label="1 BPM schneller"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             <button
               type="button"
               onClick={handleToggleMetronome}
-              className={`w-8 min-[380px]:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              className={`w-8 @min-[26rem]/transport:w-9 h-9 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
                 metronomeOn
                   ? 'bg-blue-600/25 text-blue-300 hover:bg-blue-600/35'
                   : 'text-zinc-300 hover:text-white hover:bg-white/10'
