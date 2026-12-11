@@ -394,6 +394,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const [backingAudioError, setBackingAudioError] = useState<string | null>(null);
   const pendingPlaybackRef = useRef<AbortController | null>(null);
   const [isPreparingPlayback, setIsPreparingPlayback] = useState(false);
+  const [isIos] = useState(isIosLike);
 
   // SoundFont & playback state
   const [preferences] = useState(readPlayerPreferences);
@@ -564,11 +565,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     failedAudioUrlRef.current = null;
     setBackingAudioError(null);
     // On iOS, startPlayback keeps the media playing (muted) until it has decoded.
-    preparePlaybackAudio(isIosLike() ? null : audioElRef.current);
-  }, []);
+    preparePlaybackAudio(isIos ? null : audioElRef.current);
+  }, [isIos]);
 
   const syncAudioTrackToTime = useCallback(
-    (timeMs: number, shouldPlay: boolean, songEndMs: number, isSeek = false) => {
+    (timeMs: number, shouldPlay: boolean | undefined, songEndMs: number, isSeek = false) => {
       const audio = audioElRef.current;
       const track = audioTrackRef.current;
       if (!audio || !track.url) return;
@@ -587,15 +588,19 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
       const targetSec = Math.max(0, (audioTimeMs + track.offsetMs) / 1000);
       const drift = Math.abs(audio.currentTime - targetSec);
-      // Avoid interrupting an in-flight seek or stalled buffer with drift corrections.
+      const prepared = preparedAudioRef.current;
+      // On iOS a seek before the decoder has played can get stuck even when the file is buffered.
+      const canSeek = !isIos || (prepared?.element === audio && prepared.source === audio.src &&
+        audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
       const canCorrectDrift = !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
-      if (isSeek ? drift > 0.02 : canCorrectDrift && drift > 0.14) {
+      if (canSeek && (isSeek ? drift > 0.02 : canCorrectDrift && drift > 0.14)) {
         try {
           audio.currentTime = targetSec;
         } catch {
           // Ignore seek before metadata loaded
         }
       }
+
       if (shouldPlay && audio.paused && track.url !== failedAudioUrlRef.current) {
         const source = audio.src;
         void audio.play().then(() => {
@@ -613,18 +618,17 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
             ? 'Der Browser hat die Begleitspur blockiert. Bitte pausiere und tippe erneut auf Abspielen.'
             : 'Die Begleitspur konnte nicht abgespielt werden.');
         });
-      } else if (!shouldPlay && !audio.paused && !pendingPlaybackRef.current) {
+      } else if (shouldPlay === false && !audio.paused && !pendingPlaybackRef.current) {
         audio.pause();
       }
     },
-    [],
+    [isIos],
   );
 
   const positionBackingAudio = useCallback(() => {
-    if (!isIosLike()) return;
     const position = apiRef.current?.player?.currentPosition;
     if (position) {
-      syncAudioTrackToTime(position.currentTime, false, position.endTime, true);
+      syncAudioTrackToTime(position.currentTime, undefined, position.endTime, true);
     }
   }, [syncAudioTrackToTime]);
 
@@ -639,7 +643,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
     cancelPlaybackPreparation();
     const audio = audioElRef.current;
-    if (!audio || !isIosLike() || api.playerState === 1) {
+    if (!audio || !isIos || api.playerState === 1) {
       play();
       return;
     }
@@ -666,7 +670,6 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       if (audioElRef.current !== audio || audio.src !== source || apiRef.current !== api) {
         pending.abort();
       } else if (started && !audio.seeking) {
-        preparedAudioRef.current = {element: audio, source};
         pending.abort();
         play();
       }
@@ -697,11 +700,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     audio.addEventListener('canplay', onReady, {signal});
     audio.addEventListener('error', () => onError(playbackErrorMessage), {signal});
     audio.muted = true;
-    positionBackingAudio();
-    // Pausing immediately can leave WebKit waiting for a buffer it will only
-    // fill during playback. Keep playing silently while the initial seek settles.
+    // Let WebKit start the decoder before seeking to the score offset.
     void audio.play().then(() => {
-      if (signal.aborted) return;
+      if (signal.aborted || audioElRef.current !== audio || audio.src !== source) return;
+      preparedAudioRef.current = {element: audio, source};
+      positionBackingAudio();
       started = true;
       onReady();
     }, (error: DOMException) => {
@@ -710,7 +713,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         ? 'Der Browser hat die Begleitspur blockiert. Pausiere und tippe erneut auf Abspielen.'
         : playbackErrorMessage);
     });
-  }, [cancelPlaybackPreparation, positionBackingAudio]);
+  }, [cancelPlaybackPreparation, isIos, positionBackingAudio]);
 
   const syncSynthLoopAndCountIn = useCallback((loopEnabled: boolean, mode: CountInMode) => {
     const api = apiRef.current;
@@ -918,7 +921,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       const rawAudio = loadedScore.backingTrack?.rawAudioFile;
       if (rawAudio && rawAudio.length > 0) {
         // Let iOS request byte ranges over HTTP instead of seeking in a Blob.
-        let url = isIosLike() ? backingAudioUrlRef.current : null;
+        let url = isIos ? backingAudioUrlRef.current : null;
         if (!url) {
           const copy = new Uint8Array(rawAudio);
           const isMp4 = String.fromCharCode(...copy.subarray(4, 8)) === 'ftyp';
@@ -1962,7 +1965,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     >
       {/* Hidden synchronized HTMLAudioElement for Audio-Spur / Backing Track */}
       {audioTrack.url && (
-        <audio ref={audioElRef} src={audioTrack.url} preload="auto" onLoadedMetadata={positionBackingAudio} />
+        <audio ref={audioElRef} src={audioTrack.url} preload="auto" />
       )}
 
       {/* Hidden File Inputs */}
