@@ -32,6 +32,7 @@ import {
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {DEMO_SCORES} from '../data/demoScores';
 import {AudioSyncPoint, extractAudioSyncPoints, synthTimeToAudioTime} from '../lib/audioSync';
+import type {BufferedBackingAudio} from '../lib/bufferedBackingAudio';
 import {disableIosPlaybackAudio, isIosLike, preparePlaybackAudio} from '../lib/iosAudio';
 import {MidiReloadCoordinator} from '../lib/midiReload';
 import {readPlayerPreferences, rememberPlayerPreferences, type ScrollMode} from '../lib/playerPreferences';
@@ -363,6 +364,12 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const soundFontInputRef = useRef<HTMLInputElement>(null);
   const audioFileInputRef = useRef<HTMLInputElement>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const bufferedAudioRef = useRef<{
+    url: string;
+    load: Promise<BufferedBackingAudio | null>;
+    ready: BufferedBackingAudio | null;
+  } | null>(null);
+  const activeBufferedAudioRef = useRef<BufferedBackingAudio | null>(null);
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const midiReloadRef = useRef<MidiReloadCoordinator | null>(null);
   const selectedTrackIndexesRef = useRef<number[]>([0]);
@@ -528,13 +535,23 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     setBpmInputText(String(effectiveBpm));
   }, [effectiveBpm]);
 
-  // Sync HTMLAudioElement backing track volume, mute, playbackRate
+  const applyBackingAudioMix = useCallback(() => {
+    const track = audioTrackRef.current;
+    const muted = track.muted || isMasterMutedRef.current;
+    const volume = Math.max(0, Math.min(1, track.volume * masterVolumeRef.current));
+    activeBufferedAudioRef.current?.setVolume(muted ? 0 : volume);
+    const audio = audioElRef.current;
+    if (audio) {
+      audio.volume = volume;
+      audio.muted = muted || Boolean(pendingPlaybackRef.current);
+    }
+  }, []);
+
+  useEffect(applyBackingAudioMix, [audioTrack, masterVolume, isMasterMuted, applyBackingAudioMix]);
+
   useEffect(() => {
     const audio = audioElRef.current;
     if (!audio) return;
-    const effectiveMaster = isMasterMuted ? 0 : masterVolume;
-    audio.volume = Math.max(0, Math.min(1, audioTrack.volume * effectiveMaster));
-    audio.muted = Boolean(pendingPlaybackRef.current) || audioTrack.muted || isMasterMuted;
     audio.playbackRate = Math.min(2, Math.max(0.25, speed));
     const audioAny = audio as HTMLAudioElement & {
       preservesPitch?: boolean;
@@ -542,11 +559,46 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     };
     if (typeof audioAny.preservesPitch === 'boolean') audioAny.preservesPitch = true;
     if (typeof audioAny.webkitPreservesPitch === 'boolean') audioAny.webkitPreservesPitch = true;
-  }, [audioTrack.url, audioTrack.volume, audioTrack.muted, masterVolume, isMasterMuted, speed]);
+  }, [audioTrack.url, speed]);
 
   const cancelPlaybackPreparation = useCallback(() => {
     pendingPlaybackRef.current?.abort();
   }, []);
+
+  useEffect(() => {
+    const url = audioTrack.url;
+    if (!isIos || !url || typeof AudioContext === 'undefined') return;
+    const output = apiRef.current?.player?.output;
+    const context = output && 'context' in output ? output.context : undefined;
+    if (!(context instanceof AudioContext) || !context.audioWorklet) return;
+
+    // Reuse the Guitar Pro bytes already loaded with the score. The worklet
+    // shares the synth's clock and avoids Safari's post-seek media stalls.
+    const embeddedBytes = audioTrack.source === 'embedded' ? score?.backingTrack?.rawAudioFile : undefined;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const backing = {
+      url,
+      ready: null as BufferedBackingAudio | null,
+      load: import('../lib/bufferedBackingAudio')
+        .then(({loadBufferedBackingAudio}) => loadBufferedBackingAudio(context, url, embeddedBytes, signal))
+        .then((ready) => {
+          if (signal.aborted) {
+            ready?.dispose();
+            return null;
+          }
+          backing.ready = ready;
+          return ready;
+        }, () => null),
+    };
+    bufferedAudioRef.current = backing;
+    return () => {
+      bufferedAudioRef.current = null;
+      if (activeBufferedAudioRef.current === backing.ready) activeBufferedAudioRef.current = null;
+      controller.abort();
+      backing.ready?.dispose();
+    };
+  }, [audioTrack.url, audioTrack.source, isIos, score]);
 
   // Revoke previous Blob URLs when audioTrack changes or component unmounts
   useEffect(() => {
@@ -576,14 +628,28 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
       // Embedded Guitar Pro backing tracks carry sync points that map the score
       // timeline to the audio file. Custom audio tracks play 1:1.
-      let audioTimeMs = timeMs;
-      if (track.source === 'embedded' && audioSyncPointsRef.current.length > 0) {
-        const playbackSpeed = apiRef.current?.playbackSpeed ?? speedRef.current;
-        audioTimeMs = synthTimeToAudioTime(timeMs, audioSyncPointsRef.current, {
-          speed: playbackSpeed,
-          songEndTime: songEndMs * playbackSpeed,
-          audioDuration: Number.isFinite(audio.duration) ? audio.duration * 1000 : 0,
-        });
+      const buffered = activeBufferedAudioRef.current;
+      const playbackSpeed = apiRef.current?.playbackSpeed ?? speedRef.current;
+      const syncPoints = audioSyncPointsRef.current;
+      const hasSyncPoints = track.source === 'embedded' && syncPoints.length > 0;
+      const syncOptions = {
+        speed: playbackSpeed,
+        songEndTime: songEndMs * playbackSpeed,
+        audioDuration: (buffered?.duration ?? (Number.isFinite(audio.duration) ? audio.duration : 0)) * 1000,
+      };
+      const audioTimeMs = hasSyncPoints ? synthTimeToAudioTime(timeMs, syncPoints, syncOptions) : timeMs;
+      if (buffered) {
+        if (shouldPlay) {
+          const position = hasSyncPoints ? audioTimeMs : timeMs * playbackSpeed;
+          // Use the slope of the current GP sync segment, including the selected tempo.
+          const rate = hasSyncPoints
+            ? synthTimeToAudioTime(timeMs + 1, syncPoints, syncOptions) - audioTimeMs
+            : playbackSpeed;
+          buffered.sync(position / 1000, Math.max(0, rate), track.offsetMs / 1000, isSeek);
+        } else if (shouldPlay === false) {
+          buffered.pause();
+        }
+        return;
       }
 
       const targetSec = Math.max(0, (audioTimeMs + track.offsetMs) / 1000);
@@ -600,7 +666,6 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           // Ignore seek before metadata loaded
         }
       }
-
       if (shouldPlay && audio.paused && track.url !== failedAudioUrlRef.current) {
         const source = audio.src;
         void audio.play().then(() => {
@@ -648,6 +713,19 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       return;
     }
 
+    const playBuffered = (buffered: BufferedBackingAudio) => {
+      activeBufferedAudioRef.current = buffered;
+      audio.pause();
+      applyBackingAudioMix();
+      setBackingAudioError(null);
+      play();
+    };
+    const backing = bufferedAudioRef.current;
+    if (backing?.ready) {
+      playBuffered(backing.ready);
+      return;
+    }
+
     const source = audio.src;
     const prepared = preparedAudioRef.current;
     // Keep Safari's buffer and decoder in place across pause/resume.
@@ -664,42 +742,53 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     pendingPlaybackRef.current = pending;
     setIsPreparingPlayback(true);
     let started = false;
+    let loadingBuffer = Boolean(backing);
+    let mediaError: string | undefined;
     const playbackErrorMessage = 'Die Begleitspur konnte nicht abgespielt werden.';
 
     const onReady = () => {
       if (audioElRef.current !== audio || audio.src !== source || apiRef.current !== api) {
         pending.abort();
-      } else if (started && !audio.seeking) {
+      } else if (!loadingBuffer && (mediaError || (started && !audio.seeking))) {
         pending.abort();
+        if (mediaError) setBackingAudioError(mediaError);
         play();
       }
-    };
-    const startWithoutBackingAudio = (message: string) => {
-      pending.abort();
-      setBackingAudioError(message);
-      play();
     };
     const onError = (message: string) => {
       preparedAudioRef.current = null;
       failedAudioUrlRef.current = audioTrackRef.current.url;
-      startWithoutBackingAudio(message);
+      mediaError = message;
+      onReady();
     };
     const timeout = window.setTimeout(() => {
-      startWithoutBackingAudio('Die Begleitspur lädt noch. Die Noten laufen bereits.');
+      loadingBuffer = false;
+      if (!started || audio.seeking) mediaError ??= 'Die Begleitspur lädt noch. Die Noten laufen bereits.';
+      onReady();
     }, 2000);
     signal.addEventListener('abort', () => {
       window.clearTimeout(timeout);
       audio.pause();
-      audio.muted = audioTrackRef.current.muted || isMasterMutedRef.current;
       if (pendingPlaybackRef.current === pending) {
         pendingPlaybackRef.current = null;
         setIsPreparingPlayback(false);
       }
+      applyBackingAudioMix();
     }, {once: true});
     audio.addEventListener('seeked', onReady, {signal});
     audio.addEventListener('canplay', onReady, {signal});
     audio.addEventListener('error', () => onError(playbackErrorMessage), {signal});
-    audio.muted = true;
+    applyBackingAudioMix();
+    void backing?.load.then((ready) => {
+      if (signal.aborted) return;
+      loadingBuffer = false;
+      if (ready && audioElRef.current === audio && audio.src === source && apiRef.current === api) {
+        pending.abort();
+        playBuffered(ready);
+      } else {
+        onReady();
+      }
+    });
     // Let WebKit start the decoder before seeking to the score offset.
     void audio.play().then(() => {
       if (signal.aborted || audioElRef.current !== audio || audio.src !== source) return;
@@ -713,7 +802,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         ? 'Der Browser hat die Begleitspur blockiert. Pausiere und tippe erneut auf Abspielen.'
         : playbackErrorMessage);
     });
-  }, [cancelPlaybackPreparation, isIos, positionBackingAudio]);
+  }, [applyBackingAudioMix, cancelPlaybackPreparation, isIos, positionBackingAudio]);
 
   const syncSynthLoopAndCountIn = useCallback((loopEnabled: boolean, mode: CountInMode) => {
     const api = apiRef.current;
@@ -980,6 +1069,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       if (playing) {
         manualStopRef.current = false;
       } else {
+        activeBufferedAudioRef.current?.pause();
         audioElRef.current?.pause();
       }
     });
@@ -1010,6 +1100,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
     // Handles Tempo-Trainer progressive speedup AND Count-in on every repeat
     api.playerFinished.on(() => {
+      activeBufferedAudioRef.current?.pause();
       audioElRef.current?.pause();
       if (manualStopRef.current) return;
 
@@ -2252,13 +2343,13 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                         max={1}
                         step={0.05}
                         value={audioTrack.volume}
-                        onChange={(e) =>
-                          setAudioTrack((prev) => ({
+                        onChange={(e) => {
+                           setAudioTrack((prev) => ({
                             ...prev,
                             volume: parseFloat(e.target.value),
                             muted: false,
-                          }))
-                        }
+                          }));
+                        }}
                         className="dock-range flex-1"
                         aria-label="Lautstärke Audio-Spur"
                       />
