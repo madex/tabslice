@@ -536,6 +536,32 @@ function findSliceAndPath(id: string): {record: SliceRecord; filePath: string} |
   return null;
 }
 
+// Safari makes several small requests when opening and seeking in M4A files.
+// Keep the extracted track handy across those requests.
+const backingAudioCache = new Map<string, {etag: string; bytes: Buffer; type: string}>();
+
+function getBackingAudio(filePath: string, ext: string) {
+  const {size, mtimeMs} = fs.statSync(filePath);
+  const etag = `"${size.toString(16)}-${mtimeMs.toString(16)}"`;
+  const cached = backingAudioCache.get(filePath);
+  if (cached?.etag === etag) return cached;
+
+  const rawAudio = loadScoreForExt(fs.readFileSync(filePath), ext).backingTrack?.rawAudioFile;
+  if (!rawAudio?.length) return null;
+  const bytes = Buffer.from(rawAudio.buffer, rawAudio.byteOffset, rawAudio.byteLength);
+  const type = bytes.toString('ascii', 4, 8) === 'ftyp' ? 'audio/mp4' : 'audio/mpeg';
+  const audio = {etag, bytes, type};
+  if (bytes.length <= 25 * 1024 * 1024) {
+    backingAudioCache.delete(filePath);
+    backingAudioCache.set(filePath, audio);
+    if (backingAudioCache.size > 4) {
+      const oldestPath = backingAudioCache.keys().next().value;
+      if (oldestPath !== undefined) backingAudioCache.delete(oldestPath);
+    }
+  }
+  return audio;
+}
+
 function decodeHeaderValue(val: string | string[] | undefined): string {
   if (!val) return '';
   const raw = Array.isArray(val) ? val[0] : val;
@@ -760,6 +786,40 @@ async function startServer() {
       `inline; filename="${sanitizeContentDispositionName(record.fileName)}"`,
     );
     fs.createReadStream(filePath).pipe(res);
+  });
+
+  app.get('/api/slices/:id/backing-audio', (req: Request, res: Response) => {
+    const found = findSliceAndPath(String(req.params.id || ''));
+    if (!found) {
+      res.sendStatus(404);
+      return;
+    }
+
+    try {
+      const audio = getBackingAudio(found.filePath, found.record.ext);
+      if (!audio) {
+        res.sendStatus(404);
+        return;
+      }
+
+      const {bytes, type, etag} = audio;
+      const ifRange = req.get('If-Range');
+      const ranges = ifRange && ifRange !== etag ? undefined : req.range(bytes.length, {combine: true});
+      res.set({'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=300', ETag: etag});
+      if (ranges === -1) {
+        res.set('Content-Range', `bytes */${bytes.length}`);
+        res.sendStatus(416);
+      } else if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
+        const {start, end} = ranges[0];
+        res.status(206).type(type).set('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
+        res.send(bytes.subarray(start, end + 1));
+      } else {
+        res.type(type).send(bytes);
+      }
+    } catch (error) {
+      console.error('[TabSlice] Begleitspur konnte nicht gelesen werden:', error);
+      res.status(500).json({error: 'Begleitspur konnte nicht gelesen werden.'});
+    }
   });
 
   // Upload a binary Guitar Pro / MusicXML / Capella / alphaTex file

@@ -13,6 +13,11 @@
     font-family: var(--font-sans);
   }
 
+  /* The surrounding app uses its own palette. */
+  html {
+    color-scheme: only light;
+  }
+
   /* Match the host page so browsers leave the iframe canvas transparent. */
   html:has(.tabslice-embed-page) {
     color-scheme: light dark;

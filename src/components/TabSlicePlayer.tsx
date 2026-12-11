@@ -388,6 +388,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   });
   const [embeddedSyncPointCount, setEmbeddedSyncPointCount] = useState<number>(0);
   const audioSyncPointsRef = useRef<AudioSyncPoint[]>([]);
+  const backingAudioUrlRef = useRef<string | null>(null);
   const failedAudioUrlRef = useRef<string | null>(null);
   const [backingAudioError, setBackingAudioError] = useState<string | null>(null);
   const pendingPlaybackRef = useRef<AbortController | null>(null);
@@ -594,7 +595,11 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         }
       }
       if (shouldPlay && audio.paused && track.url !== failedAudioUrlRef.current) {
-        void audio.play().catch((error: DOMException) => {
+        void audio.play().then(() => {
+          if (audioElRef.current === audio && audioTrackRef.current.url === track.url) {
+            setBackingAudioError(null);
+          }
+        }, (error: DOMException) => {
           if (error.name === 'AbortError' || audioElRef.current !== audio || audioTrackRef.current.url !== track.url) {
             return;
           }
@@ -651,13 +656,18 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         play();
       }
     };
-    const onError = (message: string) => {
+    const startWithoutBackingAudio = (message: string) => {
       pending.abort();
       setBackingAudioError(message);
+      play();
+    };
+    const onError = (message: string) => {
+      failedAudioUrlRef.current = audioTrackRef.current.url;
+      startWithoutBackingAudio(message);
     };
     const timeout = window.setTimeout(() => {
-      onError('Die Begleitspur konnte nicht rechtzeitig geladen werden. Bitte tippe erneut auf Abspielen.');
-    }, 10000);
+      startWithoutBackingAudio('Die Begleitspur lädt noch. Die Noten laufen bereits.');
+    }, 2000);
     signal.addEventListener('abort', () => {
       window.clearTimeout(timeout);
       audio.pause();
@@ -681,7 +691,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     }, (error: DOMException) => {
       if (signal.aborted) return;
       onError(error.name === 'NotAllowedError'
-        ? 'Der Browser hat die Begleitspur blockiert. Bitte tippe erneut auf Abspielen.'
+        ? 'Der Browser hat die Begleitspur blockiert. Pausiere und tippe erneut auf Abspielen.'
         : playbackErrorMessage);
     });
   }, [cancelPlaybackPreparation, positionBackingAudio]);
@@ -710,6 +720,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       const api = apiRef.current;
       if (!api) return;
       cancelPlaybackPreparation();
+      backingAudioUrlRef.current = null;
       clearPendingRepeatRestart();
       midiReloadRef.current?.cancel();
       audioElRef.current?.pause();
@@ -778,7 +789,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         }
         const buffer = await response.arrayBuffer();
         const headerExt = response.headers.get('X-Slice-Ext')?.toLowerCase();
-        const rawName = decodeURIComponent(new URL(url, window.location.href).pathname.split('/').pop() || '');
+        const scoreUrl = new URL(response.url || url, window.location.href);
+        const rawName = decodeURIComponent(scoreUrl.pathname.split('/').pop() || '');
         const fileName =
           fileNameHint ||
           (rawName && rawName !== 'file' ? rawName : 'Partitur.gp');
@@ -789,6 +801,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
         setSourceLabel(fileName);
         const source = isTex ? new TextDecoder().decode(buffer) : new Uint8Array(buffer);
+        backingAudioUrlRef.current =
+          scoreUrl.origin === window.location.origin && /^\/api\/slices\/[^/]+\/file$/.test(scoreUrl.pathname)
+            ? scoreUrl.pathname.replace(/\/file$/, '/backing-audio')
+            : null;
         if (!renderWithStartTracks(api, source, startTracks)) {
           throw new Error('Nicht unterstütztes Dateiformat');
         }
@@ -885,13 +901,15 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
       const rawAudio = loadedScore.backingTrack?.rawAudioFile;
       if (rawAudio && rawAudio.length > 0) {
-        const copy = new Uint8Array(rawAudio.byteLength);
-        copy.set(rawAudio);
-        // Guitar Pro embeds MP3 as well as MP4 audio (M4A).
-        const isMp4 = String.fromCharCode(...copy.subarray(4, 8)) === 'ftyp';
-        const blobUrl = URL.createObjectURL(new Blob([copy.buffer], {type: isMp4 ? 'audio/mp4' : 'audio/mpeg'}));
+        // Let iOS request byte ranges over HTTP instead of seeking in a Blob.
+        let url = isIosLike() ? backingAudioUrlRef.current : null;
+        if (!url) {
+          const copy = new Uint8Array(rawAudio);
+          const isMp4 = String.fromCharCode(...copy.subarray(4, 8)) === 'ftyp';
+          url = URL.createObjectURL(new Blob([copy], {type: isMp4 ? 'audio/mp4' : 'audio/mpeg'}));
+        }
         setAudioTrack({
-          url: blobUrl,
+          url,
           name: 'Eingebettete Audio-Spur (Guitar Pro)',
           source: 'embedded',
           volume: 0.9,
@@ -1132,6 +1150,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               ? new Uint8Array(msg.data)
               : null;
         if (bytes) {
+          cancelPlaybackPreparation();
+          backingAudioUrlRef.current = null;
           const name = typeof msg.fileName === 'string' ? msg.fileName.split(/[/\\]/).pop() : null;
           setErrorBanner(null);
           setIsLoadingScore(true);
@@ -1915,7 +1935,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      style={{colorScheme: darkSheet ? 'dark' : 'light'}}
+      style={{colorScheme: darkSheet ? 'only dark' : 'only light'}}
       className={`tabslice-player relative flex flex-col w-full h-full overflow-hidden ${
         darkSheet ? 'bg-[#043240] text-zinc-100' : 'bg-white text-[#06475b]'
       } ${
