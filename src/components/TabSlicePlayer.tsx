@@ -389,6 +389,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const [embeddedSyncPointCount, setEmbeddedSyncPointCount] = useState<number>(0);
   const audioSyncPointsRef = useRef<AudioSyncPoint[]>([]);
   const backingAudioUrlRef = useRef<string | null>(null);
+  const preparedAudioRef = useRef<{element: HTMLAudioElement; source: string} | null>(null);
   const failedAudioUrlRef = useRef<string | null>(null);
   const [backingAudioError, setBackingAudioError] = useState<string | null>(null);
   const pendingPlaybackRef = useRef<AbortController | null>(null);
@@ -552,6 +553,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     setBackingAudioError(null);
     return () => {
       pendingPlaybackRef.current?.abort();
+      preparedAudioRef.current = null;
       if (currentUrl && currentUrl.startsWith('blob:')) {
         URL.revokeObjectURL(currentUrl);
       }
@@ -587,7 +589,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       const drift = Math.abs(audio.currentTime - targetSec);
       // Avoid interrupting an in-flight seek or stalled buffer with drift corrections.
       const canCorrectDrift = !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA;
-      if (isSeek ? drift > 0.001 : canCorrectDrift && drift > 0.14) {
+      if (isSeek ? drift > 0.02 : canCorrectDrift && drift > 0.14) {
         try {
           audio.currentTime = targetSec;
         } catch {
@@ -595,14 +597,17 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
         }
       }
       if (shouldPlay && audio.paused && track.url !== failedAudioUrlRef.current) {
+        const source = audio.src;
         void audio.play().then(() => {
-          if (audioElRef.current === audio && audioTrackRef.current.url === track.url) {
+          if (audioElRef.current === audio && audio.src === source) {
+            preparedAudioRef.current = {element: audio, source};
             setBackingAudioError(null);
           }
         }, (error: DOMException) => {
-          if (error.name === 'AbortError' || audioElRef.current !== audio || audioTrackRef.current.url !== track.url) {
+          if (error.name === 'AbortError' || audioElRef.current !== audio || audio.src !== source) {
             return;
           }
+          preparedAudioRef.current = null;
           failedAudioUrlRef.current = track.url;
           setBackingAudioError(error.name === 'NotAllowedError'
             ? 'Der Browser hat die Begleitspur blockiert. Bitte pausiere und tippe erneut auf Abspielen.'
@@ -639,6 +644,15 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       return;
     }
 
+    const source = audio.src;
+    const prepared = preparedAudioRef.current;
+    // Keep Safari's buffer and decoder in place across pause/resume.
+    if (prepared?.element === audio && prepared.source === source &&
+        !audio.seeking && audio.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+      play();
+      return;
+    }
+
     // Keep Web Audio available when starting the synth after the media events.
     api.player?.output.activate();
     const pending = new AbortController();
@@ -649,9 +663,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     const playbackErrorMessage = 'Die Begleitspur konnte nicht abgespielt werden.';
 
     const onReady = () => {
-      if (audioElRef.current !== audio || apiRef.current !== api) {
+      if (audioElRef.current !== audio || audio.src !== source || apiRef.current !== api) {
         pending.abort();
       } else if (started && !audio.seeking) {
+        preparedAudioRef.current = {element: audio, source};
         pending.abort();
         play();
       }
@@ -662,6 +677,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       play();
     };
     const onError = (message: string) => {
+      preparedAudioRef.current = null;
       failedAudioUrlRef.current = audioTrackRef.current.url;
       startWithoutBackingAudio(message);
     };
