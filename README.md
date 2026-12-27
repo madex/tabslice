@@ -112,13 +112,18 @@ funktioniert deshalb ohne Zusatz-Setup.
 
 ### In Andys Bass Camp einbetten
 
-Im **Forum-Code** die Partitur und die gewünschte Startspur wählen. Der generierte
-Iframe ist wie der Player in „Warm-Up: Joggen – Sprinten“ standardmäßig
+Im **Forum-Code** (`</>`) die Partitur und die sichtbaren Spuren wählen.
+Die Auswahl gilt nur für die Einbettung. **Öffnen** und Direktlinks bleiben unverändert.
+Der generierte Iframe ist wie der Player in „Warm-Up: Joggen – Sprinten“ standardmäßig
 420 px hoch und blendet den Titel mit `header=0` aus, da die Lektion schon eine
 Überschrift hat. `track=2` zeigt beim Öffnen die zweite Spur der Datei;
-`track=2,3` zeigt beide. Ohne gültige Angabe startet der Player mit der ersten Spur.
-Unter **Spuren & Mixer** zeigt das Häkchen, welche Spur in der Partitur
-erscheint. Lautstärke, Solo und Stummschaltung steuern unabhängig davon den Ton.
+`track=2,3` zeigt beide. Ohne gültige Angabe öffnet TabSlice die in der
+GP7/8-Datei gespeicherte aktive Spur. Fehlt diese Angabe, wählt der Player
+die einzige als sichtbar gespeicherte Spur oder, bei mehreren, die erste Spur.
+Unter **Spuren & Mixer** zeigt **Aktive Spur** eine einzelne Spur an.
+Mit **Mehrere Spuren** lassen sich die sichtbaren Spuren per Häkchen auswählen.
+**M** schaltet eine Spur stumm, **S** schaltet sie solo. Auch ausgeblendete
+Spuren können als Begleitung mitspielen.
 
 TabSlice merkt sich SoundFont, Notenformat, Seiten-/Horizontalansicht,
 Notenzoom, Farbschema und Auto-Scroll im Browser.

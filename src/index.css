@@ -59,7 +59,8 @@
 }
 
 /* alphaTab renders noteheads and TAB numbers as SVG text. */
-.tabslice-player .at-highlight text {
+.tabslice-player .at-highlight text,
+.tabslice-player .at-highlight .tabslice-staccato {
   fill: var(--score-active-note);
 }
 

@@ -135,6 +135,7 @@ export default function App() {
   const [slices, setSlices] = useState<SliceRecord[]>([]);
   const [isLoadingSlices, setIsLoadingSlices] = useState<boolean>(true);
   const [activeSlice, setActiveSlice] = useState<SliceRecord | null>(null);
+  const [playerStartTracks, setPlayerStartTracks] = useState(routeConfig.tracks);
   const [sliceNotFound, setSliceNotFound] = useState<boolean>(false);
 
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
@@ -254,11 +255,17 @@ export default function App() {
   }, []);
 
   const handleSelectSlice = useCallback((slice: SliceRecord) => {
+    // “Öffnen” always starts from the file, even after visiting a URL with ?track=.
+    setPlayerStartTracks([]);
     setActiveSlice(slice);
     setSliceNotFound(false);
     setActiveView('player');
     if (window.location.pathname !== `/slices/${slice.id}`) {
       window.history.replaceState(null, '', `/slices/${slice.id}`);
+    } else if (window.location.search) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('track');
+      window.history.replaceState(null, '', url);
     }
   }, []);
 
@@ -521,7 +528,7 @@ export default function App() {
               initialLayout={routeConfig.layout}
               defaultLayout={routeConfig.defaultLayout}
               initialStaveProfile={routeConfig.stave}
-              initialTracks={routeConfig.tracks}
+              initialTracks={playerStartTracks}
               initialFretboard={routeConfig.fretboard}
               initialMetronome={routeConfig.metronome}
               initialCountIn={routeConfig.countIn}

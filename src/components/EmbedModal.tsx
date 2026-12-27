@@ -38,7 +38,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
     activeSlice?.defaultLayout || 'page',
   );
   const [stave, setStave] = useState<StaveModeParam>('default');
-  const [startTrack, setStartTrack] = useState(0);
+  const [selectedTracks, setSelectedTracks] = useState<number[]>([]);
   const [showHeader, setShowHeader] = useState<boolean>(false);
   const [metronome, setMetronome] = useState<boolean>(false);
   const [countIn, setCountIn] = useState<CountInModeParam>('first');
@@ -52,9 +52,10 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setSelectedTracks([]);
+    setActiveTab('iframe');
     if (activeSlice) {
       setSelectedSliceId(activeSlice.id);
-      setStartTrack(0);
       setLayout(activeSlice.defaultLayout);
       setShowFretboard(activeSlice.showFretboard);
     } else {
@@ -73,9 +74,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
       height: height || String(DEFAULT_EMBED_HEIGHT),
       layout,
       stave,
-      tracks: startTrack > 0 && startTrack <= (currentSlice?.trackCount ?? 0)
-        ? [startTrack]
-        : undefined,
+      tracks: selectedTracks,
       showHeader,
       metronome,
       countIn,
@@ -84,7 +83,7 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
       speed: speedPct,
       soundFont: soundFont || undefined,
     }),
-    [width, height, layout, stave, startTrack, currentSlice, showHeader, metronome, countIn, loop, showFretboard, speedPct, soundFont],
+    [width, height, layout, stave, selectedTracks, showHeader, metronome, countIn, loop, showFretboard, speedPct, soundFont],
   );
 
   const sliceEmbedUrl = useMemo(() => {
@@ -131,6 +130,15 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
   }, [externalUrl, width, height, showHeader, layout, stave, metronome, countIn, loop, showFretboard, speedPct, soundFont]);
 
   if (!isOpen) return null;
+
+  const trackCount = currentSlice?.trackCount ?? 0;
+  const toggleTrack = (trackNumber: number) => {
+    setSelectedTracks((prev) =>
+      prev.includes(trackNumber)
+        ? prev.filter((track) => track !== trackNumber)
+        : [...prev, trackNumber].sort((a, b) => a - b),
+    );
+  };
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -183,10 +191,10 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
               </label>
               <select
                 value={selectedSliceId}
-                  onChange={(e) => {
-                    setSelectedSliceId(e.target.value);
-                    setStartTrack(0);
-                  }}
+                onChange={(e) => {
+                  setSelectedSliceId(e.target.value);
+                  setSelectedTracks([]);
+                }}
                 className="w-full px-3 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded-lg text-zinc-900 focus:outline-none focus:border-blue-600"
               >
                 {slices.map((s) => (
@@ -201,22 +209,64 @@ export const EmbedModal: React.FC<EmbedModalProps> = ({
 
           {/* Iframe URL Parameters Section */}
           <div className="space-y-3 pb-4 border-b border-zinc-200">
-            {currentSlice && currentSlice.trackCount > 1 && (activeTab === 'iframe' || activeTab === 'bbcode') && (
-              <label className="block text-xs font-medium text-zinc-700">
-                Welche Spur soll beim Öffnen angezeigt werden?
-                <select
-                  value={startTrack <= currentSlice.trackCount ? startTrack : 0}
-                  onChange={(e) => setStartTrack(Number(e.target.value))}
-                  className="mt-1 w-full px-3 py-2 text-xs bg-zinc-50 border border-zinc-200 rounded-lg"
-                >
-                  <option value={0}>Erste Spur (Standard)</option>
-                  {Array.from({length: currentSlice.trackCount}, (_, index) => (
-                    <option key={index} value={index + 1}>
-                      {index + 1}. {currentSlice.trackNames[index]?.trim() || 'Unbenannte Spur'}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {trackCount > 1 && (activeTab === 'iframe' || activeTab === 'bbcode') && (
+              <fieldset className="space-y-1.5">
+                <legend className="text-xs font-medium text-zinc-700">
+                  Sichtbare Spuren im Iframe
+                </legend>
+                <p className="text-[11px] text-zinc-500 leading-snug">
+                  Diese Auswahl gilt nur für die Einbettung. „Öffnen“ und Direktlinks bleiben unverändert.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-40 overflow-y-auto">
+                  {Array.from({length: trackCount}, (_, index) => {
+                    const trackNumber = index + 1;
+                    const name = currentSlice?.trackNames[index]?.trim() || 'Unbenannte Spur';
+                    return (
+                      <label
+                        key={trackNumber}
+                        className="flex items-center gap-2 px-2.5 py-1.5 text-xs bg-zinc-50 border border-zinc-200 rounded-lg cursor-pointer select-none text-zinc-800"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedTracks.includes(trackNumber)}
+                          onChange={() => toggleTrack(trackNumber)}
+                          className="accent-blue-600 shrink-0"
+                        />
+                        <span className="truncate" title={`${trackNumber}. ${name}`}>
+                          {trackNumber}. {name}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[11px] text-zinc-500">
+                    {selectedTracks.length === 0
+                      ? 'Standard: aktive Spur aus Guitar Pro'
+                      : selectedTracks.length === 1
+                        ? '1 Spur ausgewählt'
+                        : `${selectedTracks.length} Spuren ausgewählt`}
+                  </span>
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTracks(Array.from({length: trackCount}, (_, i) => i + 1))}
+                      className="text-blue-600 hover:text-blue-700 whitespace-nowrap"
+                    >
+                      Alle Spuren
+                    </button>
+                    {selectedTracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTracks([])}
+                        className="text-zinc-500 hover:text-zinc-700 whitespace-nowrap"
+                      >
+                        Zurücksetzen
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </fieldset>
             )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>

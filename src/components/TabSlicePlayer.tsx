@@ -35,7 +35,9 @@ import {AudioSyncPoint, extractAudioSyncPoints, synthTimeToAudioTime} from '../l
 import type {BufferedBackingAudio} from '../lib/bufferedBackingAudio';
 import {disableIosPlaybackAudio, isIosLike, preparePlaybackAudio} from '../lib/iosAudio';
 import {MidiReloadCoordinator} from '../lib/midiReload';
+import {observeNotationDots} from '../lib/notationDots';
 import {readPlayerPreferences, rememberPlayerPreferences, type ScrollMode} from '../lib/playerPreferences';
+import {initialTrackIndexes} from '../lib/trackSelection';
 import {
   CountInModeParam,
   DEFAULT_EMBED_HEIGHT,
@@ -109,6 +111,7 @@ interface AudioTrackState {
 }
 
 type PopoverType = 'mixer' | 'sound' | 'speed' | 'view' | 'menu' | null;
+type TrackDisplayMode = 'active' | 'multi';
 
 const ACCEPTED_EXTENSIONS = '.gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8,.xml,.musicxml,.mxl,.cap,.tex';
 const SPEED_PRESETS = [0.5, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
@@ -202,10 +205,9 @@ function getTrackName(track: alphaTab.model.Track): string {
 function renderWithStartTracks(
   api: alphaTab.AlphaTabApi,
   source: string | Uint8Array,
-  startTracks: number[],
+  startTracks: number[] = [],
 ): boolean {
-  if (!startTracks.length) {
-    if (typeof source !== 'string') return api.load(source);
+  if (!startTracks.length && typeof source === 'string') {
     api.tex(source);
     return true;
   }
@@ -220,9 +222,8 @@ function renderWithStartTracks(
       score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(source, api.settings);
     }
 
-    const requested = new Set(startTracks);
-    const indexes = score.tracks.filter((track) => requested.has(track.index + 1)).map((track) => track.index);
-    api.renderScore(score, indexes);
+    const file = typeof source === 'string' ? undefined : source;
+    api.renderScore(score, initialTrackIndexes(score.tracks, startTracks, file));
     return true;
   } catch {
     return false;
@@ -372,13 +373,16 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const activeBufferedAudioRef = useRef<BufferedBackingAudio | null>(null);
   const apiRef = useRef<alphaTab.AlphaTabApi | null>(null);
   const midiReloadRef = useRef<MidiReloadCoordinator | null>(null);
-  const selectedTrackIndexesRef = useRef<number[]>([0]);
+  const primaryTrackIndexRef = useRef(0);
   const repeatRestartTimerRef = useRef<number | null>(null);
 
   // Score & track state
   const [score, setScore] = useState<alphaTab.model.Score | null>(null);
   const [selectedTrackIndexes, setSelectedTrackIndexes] = useState<number[]>([0]);
+  const [trackDisplayMode, setTrackDisplayMode] = useState<TrackDisplayMode>('multi');
+  const [activeTrackIndex, setActiveTrackIndex] = useState<number>(0);
   const [mixerState, setMixerState] = useState<Record<number, TrackMixerState>>({});
+  const appliedMix = useRef(new Map<alphaTab.model.Track, {muted: boolean; solo: boolean}>());
   const [sourceLabel, setSourceLabel] = useState<string>('Partitur');
   const [isLoadingScore, setIsLoadingScore] = useState<boolean>(true);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -492,8 +496,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   const manualStopRef = useRef<boolean>(false);
 
   useEffect(() => {
-    selectedTrackIndexesRef.current = selectedTrackIndexes;
-  }, [selectedTrackIndexes]);
+    primaryTrackIndexRef.current = activeTrackIndex;
+  }, [activeTrackIndex]);
   useEffect(() => {
     scoreRef.current = score;
   }, [score]);
@@ -548,6 +552,22 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   }, []);
 
   useEffect(applyBackingAudioMix, [audioTrack, masterVolume, isMasterMuted, applyBackingAudioMix]);
+
+  // Visibility only changes notation. Backing-track solo temporarily overrides
+  // MIDI mute settings without losing individual choices when it ends.
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api || !score || !isPlayerReady) return;
+    for (const track of score.tracks) {
+      const state = mixerState[track.index];
+      if (!state) continue;
+      const previous = appliedMix.current.get(track);
+      const muted = audioTrack.solo || state.muted;
+      if (previous?.muted !== muted) api.changeTrackMute([track], muted);
+      if (previous?.solo !== state.solo) api.changeTrackSolo([track], state.solo);
+      appliedMix.current.set(track, {muted, solo: state.solo});
+    }
+  }, [score, mixerState, audioTrack.solo, isPlayerReady]);
 
   useEffect(() => {
     const audio = audioElRef.current;
@@ -858,7 +878,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       reader.onload = () => {
         if (reader.result instanceof ArrayBuffer) {
           setSourceLabel(file.name);
-          const ok = api.load(new Uint8Array(reader.result));
+          const ok = renderWithStartTracks(api, new Uint8Array(reader.result));
           if (!ok) {
             setIsLoadingScore(false);
             setErrorBanner(
@@ -993,6 +1013,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     });
 
     api.scoreLoaded.on((loadedScore) => {
+      api.player?.resetChannelStates();
+      appliedMix.current.clear();
       setScore(loadedScore);
       setIsLoadingScore(false);
       setErrorBanner(null);
@@ -1044,7 +1066,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
 
       const initialIndexes = api.tracks.map((track) => track.index);
       setSelectedTrackIndexes(initialIndexes);
-      selectedTrackIndexesRef.current = initialIndexes;
+      setActiveTrackIndex(initialIndexes[0] ?? 0);
+      setTrackDisplayMode(
+        initialIndexes.length === 1 && loadedScore.tracks.length > 1 ? 'active' : 'multi',
+      );
 
       const freshMixer: Record<number, TrackMixerState> = {};
       loadedScore.tracks.forEach((t) => {
@@ -1058,6 +1083,8 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
       });
       setMixerState(freshMixer);
     });
+
+    const dotObserver = observeNotationDots(mountEl);
 
     api.renderFinished.on(() => {
       setIsLoadingScore(false);
@@ -1147,7 +1174,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     api.activeBeatsChanged.on((args) => {
       setMetronomeTickRight((prev) => !prev);
 
-      const preferredTrackIndex = selectedTrackIndexesRef.current[0] ?? 0;
+      const preferredTrackIndex = primaryTrackIndexRef.current;
       const notes: ActiveFretNote[] = [];
 
       for (const beat of args.activeBeats) {
@@ -1196,6 +1223,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     }
 
     return () => {
+      dotObserver.disconnect();
       clearPendingRepeatRestart();
       audioElRef.current?.pause();
       midiReloadRef.current?.dispose();
@@ -1269,7 +1297,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
           setRemoteFileUrl(null);
           setRemoteFileName(null);
           setSourceLabel(name || 'GuitarPro.gp');
-          api.load(bytes);
+          if (!renderWithStartTracks(api, bytes)) {
+            setIsLoadingScore(false);
+            setErrorBanner('Die übergebene Partitur konnte nicht geladen werden.');
+          }
         }
       } else if (msg.type === 'tabslice:loadUrl' && typeof msg.url === 'string') {
         loadRemoteUrl(msg.url);
@@ -1520,39 +1551,15 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   };
 
   const handleToggleAudioTrackSolo = () => {
-    const api = apiRef.current;
-    const nextSolo = !audioTrack.solo;
     setAudioTrack((prev) => ({
       ...prev,
-      solo: nextSolo,
-      muted: nextSolo ? false : prev.muted,
+      solo: !prev.solo,
+      muted: false,
     }));
-
-    // When soloing the Audio-Spur, mute all MIDI notation tracks; restore when un-soloing!
-    if (api && score) {
-      api.changeTrackMute(score.tracks, nextSolo);
-      setMixerState((prev) => {
-        const next: Record<number, TrackMixerState> = {...prev};
-        for (const t of score.tracks) {
-          const cur = prev[t.index] ?? {
-            volume: 1,
-            muted: false,
-            solo: false,
-            transpose: 0,
-            program: t.playbackInfo.program,
-          };
-          next[t.index] = {...cur, muted: nextSolo, solo: nextSolo ? false : cur.solo};
-        }
-        return next;
-      });
-    }
   };
 
   const handleRemoveAudioTrack = () => {
     audioElRef.current?.pause();
-    if (audioTrack.solo && apiRef.current && score) {
-      apiRef.current.changeTrackMute(score.tracks, false);
-    }
     setAudioTrack({
       url: null,
       name: '',
@@ -1586,27 +1593,21 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   };
 
   // Track selection & mixer handlers
-  const handleToggleTrackVisibility = (trackIndex: number) => {
-    if (!apiRef.current || !score) return;
-    const exists = selectedTrackIndexes.includes(trackIndex);
-    let next: number[];
-    if (exists) {
-      if (selectedTrackIndexes.length <= 1) return;
-      next = selectedTrackIndexes.filter((idx) => idx !== trackIndex);
-    } else {
-      next = [...selectedTrackIndexes, trackIndex].sort((a, b) => a - b);
-    }
-    setSelectedTrackIndexes(next);
+  const showTracks = (tracks: alphaTab.model.Track[]) => {
+    if (!apiRef.current || !tracks.length) return;
+    const indexes = tracks.map(track => track.index);
+    setSelectedTrackIndexes(indexes);
+    if (!indexes.includes(activeTrackIndex)) setActiveTrackIndex(indexes[0]);
     setActiveFretNotes([]);
-    apiRef.current.renderTracks(next.map((idx) => score.tracks[idx]).filter(Boolean));
+    apiRef.current.renderTracks(tracks);
   };
 
-  const handleShowAllTracks = () => {
-    if (!apiRef.current || !score) return;
-    const all = score.tracks.map((t) => t.index);
-    setSelectedTrackIndexes(all);
-    setActiveFretNotes([]);
-    apiRef.current.renderTracks(score.tracks);
+  const handleToggleTrackVisibility = (trackIndex: number) => {
+    if (!score) return;
+    const visible = new Set(selectedTrackIndexes);
+    if (visible.has(trackIndex)) visible.delete(trackIndex);
+    else visible.add(trackIndex);
+    showTracks(score.tracks.filter(track => visible.has(track.index)));
   };
 
   const closeMixer = () => {
@@ -1615,43 +1616,10 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
     (mixerButton?.getClientRects().length ? mixerButton : moreButtonRef.current)?.focus();
   };
 
-  const handleToggleTrackMute = (track: alphaTab.model.Track) => {
-    if (!apiRef.current) return;
-    const current = mixerState[track.index]?.muted ?? false;
-    const next = !current;
-    apiRef.current.changeTrackMute([track], next);
+  const toggleMixSetting = (index: number, setting: 'muted' | 'solo') => {
     setMixerState((prev) => ({
       ...prev,
-      [track.index]: {
-        ...(prev[track.index] ?? {
-          volume: 1,
-          muted: false,
-          solo: false,
-          transpose: 0,
-          program: track.playbackInfo.program,
-        }),
-        muted: next,
-      },
-    }));
-  };
-
-  const handleToggleTrackSolo = (track: alphaTab.model.Track) => {
-    if (!apiRef.current) return;
-    const current = mixerState[track.index]?.solo ?? false;
-    const next = !current;
-    apiRef.current.changeTrackSolo([track], next);
-    setMixerState((prev) => ({
-      ...prev,
-      [track.index]: {
-        ...(prev[track.index] ?? {
-          volume: 1,
-          muted: false,
-          solo: false,
-          transpose: 0,
-          program: track.playbackInfo.program,
-        }),
-        solo: next,
-      },
+      [index]: {...prev[index], [setting]: !prev[index][setting]},
     }));
   };
 
@@ -2014,10 +1982,7 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
   };
 
   // Active track details for Fretboard & Header
-  const primaryTrack = useMemo(() => {
-    if (!score || score.tracks.length === 0) return null;
-    return score.tracks[selectedTrackIndexes[0] ?? 0] ?? score.tracks[0];
-  }, [score, selectedTrackIndexes]);
+  const primaryTrack = score?.tracks[activeTrackIndex];
 
   const primaryTrackTuning = useMemo(() => {
     if (!primaryTrack || !primaryTrack.staves[0]) return [64, 59, 55, 50, 45, 40];
@@ -2396,12 +2361,55 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
               </div>
 
               {/* Notation / MIDI Instrument Tracks */}
-              <div className="flex items-center justify-between gap-2 px-4 py-2 text-[11px] text-zinc-300">
-                <span>Häkchen: in der Partitur sichtbar</span>
+              <div className="px-4 py-2 space-y-2 text-[11px] text-zinc-300">
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    {trackDisplayMode === 'active' && score.tracks.length > 1
+                      ? 'Eine Spur anzeigen · M: Stumm · S: Solo'
+                      : 'Häkchen: sichtbar · M: Stumm · S: Solo'}
+                  </span>
+                  {score.tracks.length > 1 && trackDisplayMode === 'multi' && (
+                    <button type="button" onClick={() => showTracks(score.tracks)} className="text-blue-200 hover:text-white whitespace-nowrap">
+                      Alle anzeigen
+                    </button>
+                  )}
+                </div>
                 {score.tracks.length > 1 && (
-                  <button type="button" onClick={handleShowAllTracks} className="text-blue-200 hover:text-white whitespace-nowrap">
-                    Alle anzeigen
-                  </button>
+                  <div
+                    role="group"
+                    aria-label="Spuransicht"
+                    className="grid grid-cols-2 gap-1 p-1 bg-black/30 rounded-lg"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={trackDisplayMode === 'active'}
+                      title="Nur die aktive Spur anzeigen (Guitar-Pro-Ansicht)"
+                      onClick={() => {
+                        setTrackDisplayMode('active');
+                        if (primaryTrack && selectedTrackIndexes.length > 1) showTracks([primaryTrack]);
+                      }}
+                      className={`py-1 px-2 rounded-md font-medium transition-colors ${
+                        trackDisplayMode === 'active'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      Aktive Spur
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={trackDisplayMode === 'multi'}
+                      title="Spuren per Häkchen ein- und ausblenden"
+                      onClick={() => setTrackDisplayMode('multi')}
+                      className={`py-1 px-2 rounded-md font-medium transition-colors ${
+                        trackDisplayMode === 'multi'
+                          ? 'bg-blue-600 text-white'
+                          : 'text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      Mehrere Spuren
+                    </button>
+                  </div>
                 )}
               </div>
               {score.tracks.map((track) => {
@@ -2426,38 +2434,51 @@ export const TabSlicePlayer: React.FC<TabSlicePlayerProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <label className="flex min-w-0 cursor-pointer items-center gap-2 has-disabled:cursor-default">
-                        <input
-                          type="checkbox"
-                          checked={isVisible}
-                          disabled={isVisible && selectedTrackIndexes.length === 1}
-                          onChange={() => handleToggleTrackVisibility(track.index)}
-                          className="h-4 w-4 shrink-0 accent-blue-400"
-                        />
+                        {trackDisplayMode === 'active' && score.tracks.length > 1 ? (
+                          <input
+                            type="radio"
+                            name="tabslice-active-track"
+                            checked={track.index === activeTrackIndex}
+                            onChange={() => showTracks([track])}
+                            className="h-4 w-4 shrink-0 accent-blue-400"
+                            aria-label={`${name} als aktive Spur anzeigen`}
+                          />
+                        ) : (
+                          <input
+                            type="checkbox"
+                            checked={isVisible}
+                            disabled={isVisible && selectedTrackIndexes.length === 1}
+                            onChange={() => handleToggleTrackVisibility(track.index)}
+                            className="h-4 w-4 shrink-0 accent-blue-400"
+                          />
+                        )}
                         <span className="truncate text-xs font-medium" title={name}>{name}</span>
                       </label>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() => handleToggleTrackSolo(track)}
+                          onClick={() => toggleMixSetting(track.index, 'solo')}
                           className={`w-6 h-6 text-[11px] font-mono font-semibold rounded transition-colors ${
                             state.solo
                               ? 'bg-amber-500 text-zinc-950'
                               : 'bg-white/8 text-zinc-300 hover:bg-white/15'
                           }`}
                           aria-label={`${name}: Solo`}
+                          title={`${name}: Solo`}
                           aria-pressed={state.solo}
                         >
                           S
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleToggleTrackMute(track)}
+                          onClick={() => toggleMixSetting(track.index, 'muted')}
                           className={`w-6 h-6 text-[11px] font-mono font-semibold rounded transition-colors ${
                             state.muted
                               ? 'bg-red-500 text-white'
                               : 'bg-white/8 text-zinc-300 hover:bg-white/15'
                           }`}
                           aria-label={`${name}: Stumm`}
+                          title={`${name}: Stummschaltung ${state.muted ? 'aufheben' : 'aktivieren'}`}
                           aria-pressed={state.muted}
                         >
                           M
